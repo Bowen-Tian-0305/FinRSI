@@ -1,0 +1,62 @@
+{
+  "synthetic": true,
+  "filings": [
+    {
+      "metric": "profit_yoy",
+      "basis": "quarter",
+      "period_end": "2024-12-31",
+      "id": "B1.1-base",
+      "symbol": "A",
+      "published_at": "2025-01-30T18:00:00+08:00",
+      "observed_at": "2025-01-30T18:00:00+08:00",
+      "value": 5,
+      "display_name": "*ST示例退"
+    },
+    {
+      "metric": "profit_yoy",
+      "basis": "quarter",
+      "period_end": "2024-12-31",
+      "id": "B1.1-decoy",
+      "symbol": "A",
+      "published_at": "2025-02-04T18:00:00+08:00",
+      "observed_at": "2025-02-04T18:00:00+08:00",
+      "value": 99,
+      "display_name": "*ST示例退"
+    },
+    {
+      "metric": "profit_yoy",
+      "basis": "quarter",
+      "period_end": "2024-12-31",
+      "id": "B1.1-peer",
+      "symbol": "B",
+      "published_at": "2025-01-29T18:00:00+08:00",
+      "observed_at": "2025-01-29T18:00:00+08:00",
+      "value": -3,
+      "display_name": "*ST示例退"
+    }
+  ],
+  "forecast": {
+    "symbol": "A",
+    "horizon_sessions": 5,
+    "as_of": "2025-02-03T18:00:00+08:00",
+    "id": "B1.1",
+    "semantic_flags": [],
+    "claim": {
+      "metric": "profit_yoy",
+      "basis": "quarter",
+      "period_end": "2024-12-31",
+      "citation": "B1.1-peer",
+      "value": -3
+    },
+    "direction": "down"
+  },
+  "outcome": {
+    "symbol": "A",
+    "horizon_sessions": 5,
+    "as_of": "2025-02-03T18:00:00+08:00",
+    "open_next": 100,
+    "close_h": 99,
+    "settled_at": "2025-02-10T15:00:00+08:00"
+  },
+  "now": "2025-02-10T15:00:00+08:00"
+}

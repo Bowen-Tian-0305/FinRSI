@@ -1,0 +1,45 @@
+{
+  "synthetic": true,
+  "blocks": [
+    [
+      {"base": 5, "peer": -3, "early_peer": true, "close": 99},
+      {"base": -4, "peer": 7, "early_peer": true, "close": 101},
+      {"base": 4, "flag": "event_stage", "close": 101}
+    ],
+    [
+      {"base": 4, "peer": -3, "early_peer": true, "close": 101},
+      {"base": -3, "peer": 6, "early_peer": true, "close": 99},
+      {"base": -5, "peer": 4, "close": 101},
+      {"base": 3, "peer": -7, "close": 99},
+      {"base": -4, "close": 99}
+    ],
+    [
+      {"base": 1, "close": 99},
+      {"base": 2, "close": 99}
+    ],
+    [
+      {"base": 1, "close": 99},
+      {"base": 2, "close": 99},
+      {"base": 4, "close": 101}
+    ],
+    [
+      {"base": 6, "revision": -3, "close": 99},
+      {"base": -4, "revision": 5, "close": 101}
+    ],
+    [
+      {"base": 5, "revision": -2, "close": 101},
+      {"base": -4, "revision": 6, "close": 99},
+      {"base": 4, "close": 101}
+    ],
+    [
+      {"base": 4, "peer": -5, "close": 101},
+      {"base": -3, "peer": 6, "close": 99},
+      {"base": 6, "peer": -7, "early_peer": true, "close": 101},
+      {"base": -2, "peer": 5, "close": 99},
+      {"base": 1, "close": 99},
+      {"base": 2, "close": 99},
+      {"base": 5, "revision": -2, "close": 99},
+      {"base": -4, "close": 101}
+    ]
+  ]
+}

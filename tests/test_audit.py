@@ -1,0 +1,79 @@
+import json
+import unittest
+from pathlib import Path
+
+from finrsi.audit_gate import audit
+from finrsi.benchmark import FIELDS, propose
+from finrsi.rsi_contracts import Policy
+
+
+class AuditTests(unittest.TestCase):
+    def setUp(self):
+        path = Path(__file__).resolve().parents[1] / "examples/lucky_hit.json"
+        sample = json.loads(path.read_text(encoding="utf-8"))
+        self.assertTrue(sample["synthetic"])
+        self.rows = sample["filings"]
+        self.forecast = sample["forecast"]
+        self.outcome = sample["outcome"]
+        self.now = sample["now"]
+        self.good = dict(FIELDS, citation=self.rows[0]["id"], value=self.rows[0]["value"])
+
+    def review(self, **fields):
+        return audit(self.rows, dict(self.forecast, **fields), self.outcome, self.now)
+
+    def test_quadrants(self):
+        for valid, hit, quadrant in [(True, True, "verified_hit"), (True, False, "verified_miss"),
+                                     (False, True, "lucky_hit"), (False, False, "unverified_miss")]:
+            row = self.review(direction="down" if hit else "up",
+                              claim=self.good if valid else self.forecast["claim"])
+            self.assertEqual(row["quadrant"], quadrant)
+            self.assertEqual(row["gate_status"], "pass" if valid else "deterministic_reject")
+            self.assertIs(row["allow_positive_memory"], hit and valid)
+
+    def test_lucky_correction_only(self):
+        row = self.review()
+        self.assertEqual(row["evidence_errors"], ["wrong_symbol"])
+        self.assertEqual(row["recommended_action"], "correct_evidence")
+        self.assertEqual(propose([row], Policy(), "joint"), ("same_issuer", None))
+
+    def test_hold_isolation(self):
+        for flag in ("guarantee_owner", "event_stage", "causality"):
+            row = self.review(claim=self.good, semantic_flags=[flag])
+            self.assertEqual(row["gate_status"], "semantic_hold")
+            self.assertFalse(row["allow_positive_memory"])
+            self.assertEqual(row["recommended_action"], "manual_review")
+            for mode in ("joint", "evidence"):
+                self.assertEqual(propose([row], Policy(), mode), (None, None))
+
+    def test_reject_precedes_hold(self):
+        row = self.review(semantic_flags=["event_stage"])
+        self.assertEqual(row["gate_status"], "deterministic_reject")
+        self.assertFalse(row["allow_positive_memory"])
+        self.assertEqual(propose([row], Policy(), "joint"), (None, None))
+
+    def test_fact_checks(self):
+        for change, expected in [(dict(citation="missing"), "unknown_citation"),
+                                 (dict(citation=self.rows[1]["id"]), "not_yet_available"),
+                                 (dict(metric="revenue"), "wrong_metric"),
+                                 (dict(basis="annualized"), "wrong_basis"),
+                                 (dict(period_end="2024-09-30"), "wrong_period"),
+                                 (dict(value=5.001), "wrong_value")]:
+            with self.subTest(change=change):
+                row = self.review(claim=dict(self.good, **change))
+                self.assertEqual(row["evidence_errors"], [expected])
+                self.assertFalse(row["allow_positive_memory"])
+        self.assertTrue(self.review(claim=dict(self.good, value=5+1e-9))["evidence_ok"])
+
+    def test_current_vintage_per_period_and_basis(self):
+        later = dict(self.rows[0], id="new", value=-2, published_at=self.forecast["as_of"])
+        self.rows.extend([dict(later, basis="annualized", id="annual"),
+                          dict(later, id="different", period_end="2025-01-31")])
+        self.assertTrue(self.review(claim=self.good)["evidence_ok"])
+        self.rows.append(later)
+        self.assertEqual(self.review(claim=self.good)["evidence_errors"], ["superseded"])
+
+    def test_invalid_inputs(self):
+        for change in (dict(direction="unknown"), dict(semantic_flags="hold"),
+                       dict(claim=dict(self.good, value=float("nan")))):
+            with self.assertRaises(ValueError):
+                self.review(**change)

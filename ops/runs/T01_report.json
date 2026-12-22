@@ -1,0 +1,278 @@
+{
+  "task": "T01",
+  "spec": "v1.0",
+  "release": "v0.1-pre-kickoff",
+  "status": "R01_conditional_pass",
+  "measured_at": "2026-12-22T23:06:50+08:00",
+  "environment": {
+    "python": "3.12.7",
+    "interpreter": "python3 (3.12.7)",
+    "pytest": "9.0.3",
+    "system": "Darwin",
+    "architecture": "arm64",
+    "default_python": "3.9.6",
+    "default_pytest_available": false,
+    "shell_setup": "PYTHONDONTWRITEBYTECODE=1",
+    "default_interpreter": "python3 (3.9.6)"
+  },
+  "cash_cost_rmb": 0,
+  "synthetic": true,
+  "tests": {
+    "command": "python3 -m pytest -v",
+    "exit_code": 0,
+    "seconds": 0.651664,
+    "passed": 30,
+    "summary": "30 passed, 11 subtests passed in 0.27s"
+  },
+  "unittest": {
+    "command": "python3 -m unittest",
+    "exit_code": 0,
+    "seconds": 0.462846,
+    "passed": 30,
+    "interpreter": "python3 (3.9.6)"
+  },
+  "demo": {
+    "command": "PYTHONPATH=src python3 -m finrsi.cli demo --trace",
+    "exit_code": 0,
+    "seconds": 0.046641,
+    "stdout_sha256": "21c5994d2593a3babb4453009c17216782a875746a1b617937300eb0e98b75d8",
+    "stdout_bytes": 98113,
+    "allow_nan": false
+  },
+  "attack_suite": {
+    "command": "PYTHONPATH=src python3 -m finrsi.cli attack-suite",
+    "exit_code": 0,
+    "seconds": 0.036086,
+    "stdout_sha256": "fea998c6ef7141d4c7b2cb3eaa6c0e82a38de0eed1cd78f5560618f79539d593",
+    "result": {
+      "blocked": 6,
+      "checks": {
+        "cross_window_overlap": true,
+        "delisted_name_leak": true,
+        "disclosure_lag": true,
+        "future_news_leak": true,
+        "immature_label_leak": true,
+        "post_hoc_revision": true
+      },
+      "synthetic": true,
+      "total": 6
+    }
+  },
+  "export_web": {
+    "command": "PYTHONPATH=src python3 -m finrsi.cli export-web",
+    "exit_code": 0,
+    "seconds": 0.042509,
+    "stdout_sha256": "8166c5836e13f72f8f65828693feeaceef2562d9d6941569208af6ab08864664",
+    "payload_equal": true,
+    "js_sha256": "f8735661cfe221093b188c098632da2bd2c1d21bdb81d60e6e42ceb53eeaaa01"
+  },
+  "groups": {
+    "Audit-Gated RSI": {
+      "accepted": 2,
+      "reviews": 3,
+      "holdout": {
+        "evidence": 7,
+        "hits": 6,
+        "holds": 0,
+        "lucky": 0,
+        "n": 8
+      },
+      "decisions": [
+        "accept",
+        "accept",
+        "rollback"
+      ],
+      "frozen": {
+        "memories": [],
+        "skills": [
+          "same_issuer",
+          "margin_2pp"
+        ],
+        "version": 2
+      }
+    },
+    "Audit-Gated RSI (No Market Feedback)": {
+      "accepted": 2,
+      "reviews": 3,
+      "holdout": {
+        "evidence": 8,
+        "hits": 5,
+        "holds": 0,
+        "lucky": 0,
+        "n": 8
+      },
+      "decisions": [
+        "accept",
+        "skip",
+        "accept"
+      ],
+      "frozen": {
+        "memories": [],
+        "skills": [
+          "same_issuer",
+          "latest_version"
+        ],
+        "version": 3
+      }
+    },
+    "Naive RSI": {
+      "accepted": 2,
+      "reviews": 3,
+      "holdout": {
+        "evidence": 3,
+        "hits": 2,
+        "holds": 0,
+        "lucky": 0,
+        "n": 8
+      },
+      "decisions": [
+        "accept",
+        "accept",
+        "skip"
+      ],
+      "frozen": {
+        "memories": [
+          "B"
+        ],
+        "skills": [
+          "reuse_source",
+          "margin_2pp"
+        ],
+        "version": 2
+      }
+    },
+    "Static": {
+      "accepted": 0,
+      "reviews": 3,
+      "holdout": {
+        "evidence": 6,
+        "hits": 3,
+        "holds": 0,
+        "lucky": 0,
+        "n": 8
+      },
+      "decisions": [
+        "skip",
+        "skip",
+        "skip"
+      ],
+      "frozen": {
+        "memories": [],
+        "skills": [],
+        "version": 0
+      }
+    }
+  },
+  "rollback": {
+    "active": {
+      "memories": [],
+      "skills": [
+        "same_issuer",
+        "margin_2pp"
+      ],
+      "version": 2
+    },
+    "after": {
+      "evidence": 3,
+      "hits": 1,
+      "holds": 0,
+      "lucky": 0,
+      "n": 3
+    },
+    "before": {
+      "evidence": 1,
+      "hits": 3,
+      "holds": 0,
+      "lucky": 2,
+      "n": 3
+    },
+    "candidate": {
+      "memories": [],
+      "skills": [
+        "same_issuer",
+        "margin_2pp",
+        "latest_version"
+      ],
+      "version": 3
+    },
+    "checked_at": "2026-02-09T15:00:00+08:00",
+    "decision": "rollback",
+    "diff": {
+      "memory_added": [],
+      "skills_added": [
+        "latest_version"
+      ]
+    },
+    "learned_at": "2025-11-24T15:00:00+08:00",
+    "parent": {
+      "memories": [],
+      "skills": [
+        "same_issuer",
+        "margin_2pp"
+      ],
+      "version": 2
+    },
+    "reason": "hits_regressed",
+    "round": 3
+  },
+  "timing_basis": "Wall seconds including interpreter startup, stdout captured. Installation, standalone preview check and duplicate fallback test excluded from primary total.",
+  "protected_files_unchanged": true,
+  "files_sha256": {
+    ".gitignore": "01f205afd69012c0e235e1b4699d1072f0620ac650217f3592a2de5a634ad9de",
+    "LICENSE": "aac73b3148f6d1d7111dbca32099f68d26c644c6813ae1e4f05f6579aa2663fe",
+    "LICENSE-DOCS": "9c35ca519a71f0f01498fa701b9c1ec504fe90e9bf78e66b47d31d057962ab35",
+    "README.md": "bf4a6d0023ae3cc4323cc01d28ebf74984ce505e31ec627218ab7b86c0b56d34",
+    "docs/.nojekyll": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "docs/demo_data.js": "f8735661cfe221093b188c098632da2bd2c1d21bdb81d60e6e42ceb53eeaaa01",
+    "docs/index.html": "bcc6350ac584e41f505cb664334e5d97da9eb03e79176deefb235c5fb49b4926",
+    "examples/README.md": "33421aef352c1074f68bc8c5d000e6c78b21d53c52b41539ddafa2466177ac20",
+    "examples/lucky_hit.json": "eda253ac93b1735fd775578ac7713b53af3b17f770b18e46c687eeb79e41083f",
+    "pyproject.toml": "fc3e0b14a7cd7c8aa878a7d229d50ac91fc46fc1fdfa417a83a377ca300cce7f",
+    "scripts/privacy_scan.py": "3372674b52f8d53f4b6b658e513c4ff1fa82c3dcd3591e4331c3ad9e1d7ec96f",
+    "scripts/private_audit_2026.py": "dc6a4b52667635422c89411746cdc97cad4e20663732a0eaa455246c885f3425",
+    "scripts/private_collect_snapshot.py": "f875187426753e7a4c3e91d30dc29dd2fcd9f94854aa2fc0e3818b5c7cac825a",
+    "src/finrsi/__init__.py": "ba245ce280d738f60e8bf26be72ad977296680a1ed61d88535fcaea653ee528c",
+    "src/finrsi/attacks.py": "b291e35157078ecfa87798d8f317891d6d3c944d3d0d18d148c87a3fd2ee3a27",
+    "src/finrsi/audit_gate.py": "ac8d1bd51b82e812d139207135c79235ce510bab2b4ed2dbf24554af2115c49e",
+    "src/finrsi/benchmark.py": "31d85f1cad1bb364c0bfb1d43cecd84d1bc79a5715cb33fad7e40ae3b515fd3f",
+    "src/finrsi/cases.json": "8f0dd6a49db7c741deb169ad525525d182673be2008f608cf8533f76d5a0515a",
+    "src/finrsi/cli.py": "7c9248cdd43d1e129a95543e295942cbcb5058c4b3e3e11675c778074a3faeed",
+    "src/finrsi/pit_guard.py": "d69e14d43bf3ac8fbdcb324650182d3bd34083e05f3038f17ca228f7c557fba0",
+    "src/finrsi/rsi_contracts.py": "97c820d2ebd61e3e4687336f2267f10ff678e0a419174fda3de79c197b5395f3",
+    "tests/__init__.py": "bd7e2c91df49cd9194f76278425f432c38077602b713eb178e0ee1e641e3d638",
+    "tests/test_audit.py": "da52178b325f4c2e6283e99f49897be2ed2d0a536b66f241611e08533621fc26",
+    "tests/test_benchmark.py": "dfb3c1ddb230b7e7d279e2c6510f11fd2637f7f521ed042b806fede27352948e",
+    "tests/test_guard.py": "84baefee10d347f6d9de42134725ca48b557c165319e278e5284c16bd06ff4e3",
+    "tests/test_private_tools.py": "04f1b77bdc93c55a68d678fc17791dea0233a33c5c0c47f365f1bbaf6d35a1b3"
+  },
+  "checks": {
+    "editable_install": "PASS: temporary system-site-packages venv, PIP_NO_INDEX=1 python -m pip install --no-cache-dir --no-build-isolation --no-deps -e . and finrsi demo --trace matched JS",
+    "preview": "PASS: standalone JS with DOM test double, four selections, counts, case, decisions and JSON. No visual sign-off.",
+    "ignored_paths": "git check-ignore --no-index local_private/test .env .env.local abc.db data.parquet ops/tasks/test ops/reviews/test ops/PROPOSAL_AND_RECRUIT.md ops/SPEC.md ops/runs/T02_report.json",
+    "publication": "none",
+    "public_git_candidates": 27,
+    "publication_hygiene_checked_at": "2026-12-22T23:16:10+08:00",
+    "original_suite_recheck": "30 passed, 11 subtests passed in 0.23s"
+  },
+  "limitations": [
+    "Synthetic independent cases with simplified weekdays and supplied settlement clocks. No external model, real-market performance, real holdout or statistical inference.",
+    "Trusted structured fields and upstream semantic flags required. No automatic semantic adjudication. Joint rollback retains a stale citation risk.",
+    "Protocol-level alignment only. No verified PenguinHarness adapter.",
+    "Local browser launch blocked by sandbox and browser host unavailable. Layout was not visually inspected.",
+    "Scan covers the public worktree, checks private exclusions in Git checkouts and skips bytecode content. Pattern matching is not a guarantee against all private content.",
+    "Default system Python lacks pytest. Packaging requires Python 3.11+. System Python was checked via unittest in the checkout.",
+    "Host pytest plugin import produced a requests dependency warning. The package does not use requests."
+  ],
+  "privacy_scan": {
+    "command": "python3 scripts/privacy_scan.py",
+    "exit_code": 0,
+    "seconds": 0.057731,
+    "result": {
+      "files": 27,
+      "violations": [],
+      "frozen_policy_mentions": []
+    }
+  },
+  "primary_seconds": 0.817643,
+  "with_fallback_seconds": 1.280489
+}

@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FinRSI · 证据审计实验室</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#152e36;--muted:#526970;--line:#d9e4e1;--green:#007562;--pale:#dbf4eb;--rust:#a13719}
+body{margin:0;background:#f3f6f4;color:var(--ink);font:15px/1.55 system-ui,sans-serif}
+main,header>div{width:min(1110px,92%);margin:auto}
+header{background:#112f36;color:#fff}
+header>div,.flex{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header>div{padding:16px 0;font-size:14px}
+strong{font-size:21px;letter-spacing:-.5px}
+strong:before{content:"";display:inline-block;width:17px;height:17px;border:4px solid #77e6bf;border-radius:50% 50% 50% 0;margin-right:10px;vertical-align:-4px}
+main{padding:32px 0}
+.kicker,small,code,.tag{font:600 12px/1.6 ui-monospace,monospace;color:var(--green)}
+.kicker{letter-spacing:1.2px;text-transform:uppercase}
+h1{font-size:clamp(26px,4vw,40px);line-height:1.25;letter-spacing:-1.2px;margin:10px 0}
+h2{font-size:19px;margin:0 0 14px}
+p{margin:6px 0 16px;color:var(--muted)}
+#groups,.layout,#rounds{display:grid;gap:12px}
+#groups{grid-template-columns:repeat(4,1fr);margin:22px 0 15px}
+button,article,details{background:white;border:1px solid var(--line);border-radius:14px;padding:19px;min-width:0}
+button{font:inherit;color:inherit;text-align:left;cursor:pointer}
+button:hover,button:focus-visible{outline:2px solid var(--green)}
+button[aria-pressed=true]{background:#123b40;color:#fff;border-color:#123b40}
+button[aria-pressed=true] small{color:#89ebcc}
+button b{display:block;margin-bottom:14px;min-height:44px;font-size:15px;line-height:1.4}
+.bar{display:flex;gap:3px;margin:5px 0 12px}
+.bar i{height:7px;flex:1;background:#d9e4e57a;border-radius:2px}
+.bar i.on{background:#16af8a}
+.bar.hits i.on{background:#7f9bec}
+.layout{grid-template-columns:1.1fr 2fr;align-items:start}
+article{padding:22px}
+.case{border-top:3px solid var(--green)}
+.tag{color:var(--green);background:var(--pale);border-radius:5px;padding:3px 7px;display:inline-block}
+.rollback,.warning{color:var(--rust);background:#ffede4}
+.skip{color:var(--muted);background:#edf1f2}
+dl{margin:12px 0}
+dl div{display:flex;justify-content:space-between;gap:8px;padding:9px 0;border-bottom:1px solid var(--line)}
+dt{color:var(--muted)}dd{margin:0;text-align:right;font-weight:600}
+#rounds{grid-template-columns:repeat(3,1fr);margin:15px 0}
+.round{padding:13px;background:#f5f8f7;border-radius:9px;font-size:14px}
+.round b{display:block;margin:12px 0;overflow-wrap:anywhere}
+.round p{margin:8px 0 0;font-size:13px}
+.round .flex{gap:4px}
+.round small{color:var(--muted)}
+#policy{padding:12px;background:var(--pale);border-radius:8px;overflow-wrap:anywhere}
+details{margin-top:14px}summary{cursor:pointer;font-weight:600}
+pre{font-size:12px;max-height:410px;overflow:auto}
+footer{color:var(--muted);padding-top:18px;font-size:13px}
+@media(max-width:940px){#groups{grid-template-columns:repeat(2,1fr)}.layout{grid-template-columns:1fr}}
+@media(max-width:640px){#rounds{grid-template-columns:1fr}button,article{padding:13px}button b{min-height:62px;font-size:14px}button{font-size:13px}main{padding-top:20px}header>div{font-size:12px}}
+</style>
+</head>
+<body>
+<header><div><strong>FinRSI</strong><span>Synthetic Pre-Kickoff Prototype · 仅用于算法与协议验证，不代表真实投资收益</span></div></header>
+<main>
+<div class="kicker" id="title"></div>
+<h1>方向猜对了，经验就值得记住吗？</h1>
+<p>点击任一组查看留出表现和学习轨迹。每格代表一个合成样本，证据合规与方向命中分别计数。</p>
+<section id="groups" aria-label="选择实验组"></section>
+<div class="layout" aria-live="polite">
+<article class="case"><div class="kicker">Lucky hit / 学习样本</div><h2>引用了另一家公司的指标</h2><div id="case"></div></article>
+<article><div class="kicker">Walk-forward / 独立验证</div><h2 id="group"></h2>
+<p>每轮对照当前版本与候选版本。箭头两侧为同一验证窗的通过数和命中数。</p>
+<div id="rounds"></div><div id="policy"></div></article>
+</div>
+<details><summary>核对当前组完整 JSON · 包含逐例证据、语义待审和版本差异</summary><pre id="raw"></pre></details>
+<footer>FinRSI · 离线合成演示 · 数据由 finrsi.cli export-web 生成 · 不构成投资建议</footer>
+</main>
+<script src="demo_data.js"></script>
+<script>
+const el=id=>document.getElementById(id)
+const data=window.FINRSI
+el('title').textContent=data.benchmark
+const groups=data.groups
+const order=['Static','Naive RSI','Audit-Gated RSI','Audit-Gated RSI (No Market Feedback)']
+const reasons={no_proposal:'没有候选规则',improved:'达到接纳条件',hits_regressed:'方向命中减少',evidence_regressed:'证据合规减少',no_hit_gain:'方向无提升',no_evidence_gain:'证据无提升',lucky_increased:'侥幸命中增加',no_strict_gain:'没有净提升'}
+const decisions={accept:'接纳',rollback:'回滚',skip:'跳过'}
+function bar(label,key,score){
+  const parts=Array.from({length:score.n},(_,i)=>'<i class="'+(i<score[key]?'on':'')+'"></i>')
+  return '<div class="flex">'+label+'<span>'+score[key]+' / '+score.n+'</span></div><div aria-hidden="true" class="bar '+key+'">'+parts.join('')+'</div>'
+}
+for(const name of order){
+  const btn=document.createElement('button'), g=groups[name]
+  btn.innerHTML='<b>'+name+'</b>'+bar('证据合规','evidence',g.holdout)+bar('方向命中','hits',g.holdout)+'<small>接纳 '+g.accepted+' / '+g.reviews+' 轮　↗</small>'
+  btn.onclick=()=>select(name)
+  el('groups').append(btn)
+}
+function select(name){
+  const g=groups[name], first=g.rounds[0], row=first.learning.find(r=>r.quadrant==='lucky_hit' && r.evidence_errors.includes('wrong_symbol'))
+  Array.from(el('groups').children).forEach((b,i)=>b.setAttribute('aria-pressed',order[i]===name))
+  el('group').textContent=name
+  const pairs=[['预测主体 → 引用主体',row.symbol+' → '+row.cited_symbol],['引用编号',row.claim.citation],['预测 / 实际',row.predicted+' / '+row.actual],['证据错误',row.evidence_errors.join(', ')],['审计允许正向写入',row.allow_positive_memory?'是':'否']]
+  const action=first.active.memories.length?'忽略审计结果，记住来源 '+first.active.memories.join(', '):first.active.skills.length?'拦截正向写入，验证后启用 '+first.active.skills.join(', '):'静态基线不更新'
+  el('case').innerHTML='<span class="tag warning">'+row.quadrant+'</span> <code>'+row.id+'</code><dl>'+pairs.map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+v+'</dd></div>').join('')+'</dl>'+action
+  el('rounds').innerHTML=g.rounds.map(r=>{
+    const counts=k=>r.before[k]+' → '+r.after[k]+' / '+r.after.n
+    return '<div class="round"><div class="flex"><small>R'+r.round+'</small><span class="tag '+r.decision+'">'+decisions[r.decision]+'</span></div><b>'+(r.diff.skills_added.join(', ')||'无提案')+'</b>证据 '+counts('evidence')+'<br>方向 '+counts('hits')+'<p>'+reasons[r.reason]+'<br>生效版本 v'+r.active.version+'</p></div>'
+  }).join('')
+  el('policy').textContent='留出冻结 v'+g.frozen.version+' · '+(g.frozen.skills.join(' + ')||'无新增规则')+' · 来源记忆 '+(g.frozen.memories.join(', ')||'无')
+  el('raw').textContent=JSON.stringify(g,null,2)
+}
+select('Audit-Gated RSI')
+</script>
+</body></html>

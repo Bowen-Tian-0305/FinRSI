@@ -40,10 +40,15 @@ def assess(rows, forecast, buffer_seconds=0, tolerance=1e-8):
 
 
 def audit(rows, forecast, outcome, now, buffer_seconds=0, tolerance=1e-8):
+    review = assess(rows, forecast, buffer_seconds, tolerance)
+    return settle_review(forecast, review, outcome, now)
+
+
+def settle_review(forecast, review, outcome, now):
+    """Apply the same settlement policy to single and aggregated claim reviews."""
     predicted = forecast["direction"]
     if predicted not in ("up", "down", "flat"):
         raise ValueError("invalid direction")
-    review = assess(rows, forecast, buffer_seconds, tolerance)
     change = feedback(forecast, outcome, now)
     actual = "up" if change > 0 else "down" if change < 0 else "flat"
     hit = predicted == actual

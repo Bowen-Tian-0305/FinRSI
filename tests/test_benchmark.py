@@ -129,3 +129,49 @@ class BenchmarkTests(unittest.TestCase):
             self.assertEqual(set(r), {"semantic_flags", "evidence_errors"})
         for r in learning_view(rows, "market"):
             self.assertEqual(set(r), {"direction_hit", "predicted", "claim", "cited_symbol"})
+
+
+class ReleaseTests(unittest.TestCase):
+    def test_frozen_v01_bytes(self):
+        import hashlib
+        for args, expected in [
+            (("demo", "--trace"), "21c5994d2593a3babb4453009c17216782a875746a1b617937300eb0e98b75d8"),
+            (("attack-suite",), "fea998c6ef7141d4c7b2cb3eaa6c0e82a38de0eed1cd78f5560618f79539d593"),
+        ]:
+            self.assertEqual(hashlib.sha256(cli(*args)).hexdigest(), expected)
+        self.assertEqual(hashlib.sha256((ROOT / "docs/demo_data.js").read_bytes()).hexdigest(),
+                         "f8735661cfe221093b188c098632da2bd2c1d21bdb81d60e6e42ceb53eeaaa01")
+
+    def test_frozen_bundle(self):
+        from finrsi import __version__
+        with TemporaryDirectory(dir=ROOT / "tests") as temp:
+            root = Path(temp)
+            info = json.loads(cli("export-rsi-bundle", "--out", temp))
+            self.assertEqual(info["version"], __version__)
+            self.assertEqual(info["files"], ["SKILL.md", "awesomersi_eval.json",
+                                             "memory.jsonl", "rejected_history.json"])
+            files = {p.name: p.read_bytes() for p in root.iterdir()}
+            self.assertEqual(sorted(files), info["files"])
+            skill = files["SKILL.md"].decode()
+            self.assertTrue(skill.startswith("---\nname: "))
+            for item in ('version: "0.2.0"', "## Trigger conditions", "## Validation evidence",
+                         "same_issuer", "margin_2pp", "evidence 3 → 5"):
+                self.assertIn(item, skill)
+            self.assertNotIn("latest_version", skill)
+            evaluation = json.loads(files["awesomersi_eval.json"])
+            joint = json.loads(encode(run()))["groups"]["Audit-Gated RSI"]
+            self.assertEqual({k: evaluation[k] for k in joint}, joint)
+            self.assertNotIn("holdout_rows", evaluation)
+            self.assertEqual(json.loads(files["rejected_history.json"]), [joint["rounds"][2]])
+            self.assertEqual(json.loads(files["memory.jsonl"])["memories"], joint["frozen"]["memories"])
+            cli("export-rsi-bundle", "--out", temp, seed="42")
+            self.assertEqual(files, {p.name: p.read_bytes() for p in root.iterdir()})
+
+    def test_portfolio_cli(self):
+        data = json.loads(cli("portfolio-demo"))
+        self.assertTrue(data["synthetic"])
+        self.assertEqual(data["metrics"]["n"], 4)
+        portfolio = data["portfolio"]
+        self.assertEqual(portfolio["trade_count"], 6)
+        self.assertEqual([r["reason"] for r in portfolio["blocked_orders"]], ["limit_up", "limit_down"])
+        self.assertAlmostEqual(portfolio["curve"][-1]["equity"], 20000 + 40 - 30 - 6.02 - 2.404)

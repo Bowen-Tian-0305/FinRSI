@@ -8,6 +8,7 @@ the entire canonical UTF-8 payload supplied by the feed (no PDF downloads).
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -16,7 +17,7 @@ from pathlib import Path
 import signal
 from urllib.error import HTTPError
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener
 import uuid
 
 PRIVATE = Path(__file__).resolve().parents[1] / "local_private"
@@ -75,7 +76,8 @@ def get_json(endpoint, params=None):
         data=body,
         headers={"User-Agent": "Mozilla/5.0", "Referer": BASE + "information/announcement/query"},
     )
-    with urlopen(request, timeout=15) as response:
+    direct = build_opener(ProxyHandler({}))
+    with direct.open(request, timeout=30) as response:
         return json.load(response)
 
 
@@ -128,6 +130,23 @@ def announcements(code, org, day):
         page += 1
 
 
+@contextmanager
+def direct_news():
+    """Single-threaded collector only. Scope AkShare proxy bypass to this fetch."""
+    names = {"http_proxy", "https_proxy", "all_proxy", "no_proxy"}
+    previous = {k: v for k, v in os.environ.items() if k.lower() in names}
+    try:
+        for key in previous:
+            del os.environ[key]
+        # Also suppress macOS system proxy discovery by requests/urllib.
+        os.environ["no_proxy"] = os.environ["NO_PROXY"] = "*"
+        yield
+    finally:
+        os.environ.pop("no_proxy", None)
+        os.environ.pop("NO_PROXY", None)
+        os.environ.update(previous)
+
+
 def news(suffix):
     # Some AkShare adapters omit socket timeouts. Bound each call on macOS.
     def timeout(*_):
@@ -136,9 +155,10 @@ def news(suffix):
     previous = signal.signal(signal.SIGALRM, timeout)
     signal.alarm(30)
     try:
-        import akshare as ak
+        with direct_news():
+            import akshare as ak
 
-        frame = getattr(ak, "stock_info_global_" + suffix)()
+            frame = getattr(ak, "stock_info_global_" + suffix)()
         received = now().isoformat()
         rows = frame.astype(object).where(frame.notna(), None).to_dict("records")
     finally:
@@ -183,7 +203,7 @@ def fetch_error(exc):
     status = getattr(exc, "code", None) or getattr(getattr(exc, "response", None), "status_code", None)
     if status == 429:
         return "rate_limited"
-    if isinstance(exc, TimeoutError):
+    if isinstance(getattr(exc, "reason", exc), TimeoutError):
         return "timeout"
     if isinstance(exc, (KeyError, ValueError, TypeError, AttributeError)):
         return "invalid_response"

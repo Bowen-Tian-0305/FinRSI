@@ -124,3 +124,56 @@ class VersionStore:
         rejected = [asdict(r) for r in self.history if r.decision == "rollback"]
         (root / "rejected.json").write_text(json.dumps(rejected, indent=2, allow_nan=False)
                                              + "\n", encoding="utf-8")
+
+
+def export_penguin_bundle(directory):
+    """Export the benchmark's frozen joint arm, without individual holdout labels."""
+    from . import __version__
+    from .benchmark import run
+
+    result = run()
+    group = "Audit-Gated RSI"
+    joint = result["groups"][group]
+    policy = joint["frozen"]
+    root = Path(directory)
+    root.mkdir(parents=True, exist_ok=True)
+    triggers = {
+        "same_issuer": "Before citing a filing, restrict visible facts to the target symbol.",
+        "margin_2pp": "For quarterly profit growth, predict up only above 2 percentage points.",
+        "latest_version": "Use the most recent visible revision of a filing.",
+    }
+    lines = [
+        "---", "name: finrsi-audit-gated",
+        "description: Apply validated FinRSI rules when replaying synthetic financial forecasts.",
+        f'version: "{__version__}"', f'policy_version: {policy["version"]}', "synthetic: true", "---",
+        "", "# FinRSI audit-gated policy", "", "## Trigger conditions", "",
+        "Apply at the decision cutoff, using only point-in-time visible facts.",
+        "Reject invalid evidence and hold unresolved semantics regardless of direction hits.",
+        *[f"- `{key}` — {triggers[key]}" for key in policy["skills"]],
+        "", "## Validation evidence", "",
+    ]
+    for r in joint["rounds"]:
+        if r["decision"] == "accept":
+            before, after = r["before"], r["after"]
+            lines.append(f'- Round {r["round"]} ({r["checked_at"]}), n={before["n"]}, '
+                         f'evidence {before["evidence"]} → {after["evidence"]}, '
+                         f'hits {before["hits"]} → {after["hits"]}, '
+                         f'lucky hits {before["lucky"]} → {after["lucky"]}.')
+    lines += ["", "Reproduce with `python3 -m finrsi.cli demo --trace`.",
+              "Never activate rolled-back candidates from rejected_history.json.", ""]
+    rejected = [r for r in joint["rounds"] if r["decision"] == "rollback"]
+    evaluation = dict(synthetic=True, version=__version__, benchmark=result["benchmark"],
+                      group=group, **joint)
+    # A snapshot with an empty list is meaningful: no positive memory was admitted.
+    snapshot = dict(synthetic=True, group=group, policy_version=policy["version"],
+                    memories=policy["memories"])
+
+    def encode(item):
+        return json.dumps(item, ensure_ascii=False, sort_keys=True, allow_nan=False) + "\n"
+
+    files = {"SKILL.md": "\n".join(lines), "memory.jsonl": encode(snapshot),
+             "rejected_history.json": encode(rejected), "awesomersi_eval.json": encode(evaluation)}
+    for name, content in files.items():
+        (root / name).write_text(content, encoding="utf-8")
+    return dict(synthetic=True, version=__version__, policy_version=policy["version"],
+                accepted=joint["accepted"], rejected=len(rejected), files=sorted(files))

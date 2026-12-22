@@ -288,12 +288,17 @@ class PrivateTools(unittest.TestCase):
 
     def test_transport_and_partial_page_failure(self):
         response = io.BytesIO(b'{"stockList":[]}')
-        with patch.object(live, "urlopen", return_value=response) as request:
+        with patch.object(live, "build_opener") as build:
+            request = build.return_value.open
+            request.return_value = response
             self.assertEqual(live.get_json("data/szse_stock.json"), {"stockList": []})
             self.assertEqual(
                 request.call_args.args[0].full_url, "https://www.cninfo.com.cn/new/data/szse_stock.json"
             )
-            self.assertGreater(request.call_args.kwargs["timeout"], 0)
+            self.assertEqual(request.call_args.kwargs["timeout"], 30)
+            handler, = build.call_args.args
+            self.assertIsInstance(handler, live.ProxyHandler)
+            self.assertEqual(handler.proxies, {})
         page = dict(totalAnnouncement=2, announcements=[item(FIRST, "1")])
         with patch.object(live, "get_json", side_effect=[page, {"code": 429}]):
             stream = io.BytesIO()
@@ -303,6 +308,32 @@ class PrivateTools(unittest.TestCase):
             self.assertEqual(result["fetch_status"], "rate_limited")
             self.assertEqual(result["records"], 1)
             self.assertEqual(json.loads(stream.getvalue())["raw_id"], "1")
+
+    def test_news_direct_scope_and_timeout_restoration(self):
+        proxies = dict(HTTPS_PROXY="invalid", http_proxy="invalid", ALL_PROXY="invalid",
+                       no_proxy="example.org", NO_PROXY="example.net", Http_Proxy="invalid")
+
+        def fail():
+            self.assertEqual(os.environ["no_proxy"], "*")
+            self.assertEqual(os.environ["NO_PROXY"], "*")
+            for key in proxies:
+                if key.lower() != "no_proxy":
+                    self.assertNotIn(key, os.environ)
+            raise TimeoutError
+
+        ak = SimpleNamespace(stock_info_global_cls=fail)
+        with (patch.dict(os.environ, proxies), patch.dict(sys.modules, {"akshare": ak}),
+              patch.object(live.signal, "alarm") as alarm):
+            before = dict(os.environ)
+            result = live.capture(io.BytesIO(), hashlib.sha256(), "财联社", None, live.news("cls"))
+            self.assertEqual(result["fetch_status"], "timeout")
+            self.assertEqual(result["records"], 0)
+            self.assertEqual(result["error_type"], "TimeoutError")
+            self.assertEqual([c.args for c in alarm.call_args_list], [(30,), (0,)])
+            self.assertEqual(dict(os.environ), before)
+            ak.stock_info_global_cls = fake_feed({"内容": "ok"})
+            self.assertEqual(next(live.news("cls"))[1], [{"内容": "ok"}])
+            self.assertEqual(dict(os.environ), before)
 
     def test_empty_and_malformed_responses(self):
         with patch.object(

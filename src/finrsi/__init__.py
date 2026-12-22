@@ -1,1 +1,3 @@
-"""FinRSI pre-kickoff prototype. No network or model dependencies."""
+"""FinRSI point-in-time audits, offline benchmarks and evaluation tools."""
+
+__version__ = "0.2.0"

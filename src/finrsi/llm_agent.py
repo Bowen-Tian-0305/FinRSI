@@ -13,13 +13,22 @@ from .pit_guard import code, day, number, visible_history
 
 BASE_URL = "https://api.siliconflow.cn/v1"
 MODEL = "Qwen/Qwen3-30B-A3B-Instruct-2507"
-SYSTEM = """Return one JSON object only. Use only supplied visible facts. Required fields:
+SYSTEM_BASE = """Return one JSON object only. Use only supplied visible facts. Required fields:
 direction ("up", "down" or "flat"), prob_up (number 0..1), rank_score (number),
 claims (nonempty array of {citation: fact id, symbol, metric, basis, period_end: YYYY-MM-DD,
 value: number}), counter_evidence (nonempty string), falsification_condition (nonempty string),
-semantic_flags (array of nonempty strings, empty if none). No extra fields."""
+"""
+SYSTEM = SYSTEM_BASE + "semantic_flags (array of nonempty strings, empty if none). No extra fields."
+SYSTEM_ENUM = SYSTEM_BASE + (
+    "uncertainty_notes (array of nonempty strings for general market randomness only), "
+    "semantic_conflicts (array of {code, citation: claim fact id, reason: specific nonempty "
+    "explanation}). Allowed codes: " + ", ".join(audit_gate.CONFLICT_CODES) +
+    ". Use [] when absent. Never put evidence conflicts in notes. No extra fields."
+)
+PROMPTS = {"v1_legacy": SYSTEM, "v2_enum": SYSTEM_ENUM}
+SEMANTIC = {"semantic_flags", "uncertainty_notes", "semantic_conflicts"}
 FIELDS = {"direction", "prob_up", "rank_score", "claims", "counter_evidence",
-          "falsification_condition", "semantic_flags"}
+          "falsification_condition"}
 CLAIM = {"citation", "symbol", "metric", "basis", "period_end", "value"}
 
 
@@ -38,24 +47,23 @@ def _text(value):
     return isinstance(value, str) and bool(value.strip())
 
 
-def _flags(flags):
-    if not isinstance(flags, list) or not all(map(_text, flags)):
-        raise ValueError("invalid semantic flags")
-    return flags
-
-
-def parse_prediction(content):
+def parse_prediction(content, schema_mode="auto"):
     if not isinstance(content, str):
         raise ValueError("expected JSON text")
     data = json.loads(content, object_pairs_hook=_unique)
-    if not isinstance(data, dict) or set(data) != FIELDS:
+    if not isinstance(data, dict) or not FIELDS <= data.keys() <= FIELDS | SEMANTIC:
         raise ValueError("invalid forecast fields")
+    legacy = "semantic_flags" in data
+    structured = {"uncertainty_notes", "semantic_conflicts"} <= data.keys()
+    if not {"auto": legacy or structured, "v1_legacy": legacy,
+            "v2_enum": structured}.get(schema_mode, False):
+        raise ValueError("missing semantic fields")
     if data["direction"] not in ("up", "down", "flat") or not 0 <= number(data["prob_up"]) <= 1:
         raise ValueError("invalid prediction")
     number(data["rank_score"])
     if not _text(data["counter_evidence"]) or not _text(data["falsification_condition"]):
         raise ValueError("missing challenge")
-    _flags(data["semantic_flags"])
+    audit_gate.semantic_fields(data)
     if not isinstance(data["claims"], list) or not data["claims"]:
         raise ValueError("expected claims")
     for claim in data["claims"]:
@@ -65,6 +73,9 @@ def parse_prediction(content):
             code(claim[field])
         day(claim["period_end"])
         number(claim["value"])
+    citations = {c["citation"] for c in data["claims"]}
+    if any(c["citation"] not in citations for c in data.get("semantic_conflicts", [])):
+        raise ValueError("conflict without matching claim")
     return data
 
 
@@ -87,7 +98,10 @@ class LLMAgent:
 
     def __init__(self, *, input_rate, output_rate, budget_cap_rmb=0, model=MODEL,
                  base_url=BASE_URL, max_input_tokens=8192, max_tokens=1024, timeout=30,
-                 transport=None):
+                 transport=None, schema_mode="v1_legacy"):
+        if schema_mode not in PROMPTS:
+            raise ValueError("invalid schema mode")
+        self.schema_mode = schema_mode
         parsed = urlsplit(base_url)
         if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
                 or parsed.query or parsed.fragment or not _text(model) or number(timeout) <= 0):
@@ -159,7 +173,7 @@ class LLMAgent:
             return None
         content = choice["message"]["content"]
         trace["error_type"] = "invalid_prediction"
-        return parse_prediction(content)
+        return parse_prediction(content, self.schema_mode)
 
     def forecast(self, task, rows, *, buffer_seconds=0):
         """No outcome input. Join trusted flags and reject if any claim fails the gate."""
@@ -173,16 +187,18 @@ class LLMAgent:
                 h = target["horizon_sessions"]
                 if type(h) is not int or h not in (5, 20):
                     raise ValueError("invalid horizon")
-                flags = _flags(task.get("semantic_flags", []))
+                trusted = audit_gate.semantic_fields(task)
                 rows = list(rows)
                 visible = visible_history(rows, target["as_of"], buffer_seconds)
-                messages = [dict(role="system", content=SYSTEM),
+                messages = [dict(role="system", content=PROMPTS[self.schema_mode]),
                             dict(role="user", content=_json(dict(target, facts=visible)))]
                 prediction = self._call(messages, trace)
                 if prediction is not None:
                     trace["error_type"] = "audit_error"
                     forecast = dict(target, **prediction)
-                    forecast["semantic_flags"] = list(dict.fromkeys(flags + prediction["semantic_flags"]))
+                    for key, values in trusted.items():
+                        forecast[key] = values + prediction.get(key, [])
+                    forecast["semantic_flags"] = list(dict.fromkeys(forecast["semantic_flags"]))
                     errors = []
                     for claim in prediction["claims"]:
                         review = audit_gate.assess(rows, dict(forecast, claim=claim), buffer_seconds)

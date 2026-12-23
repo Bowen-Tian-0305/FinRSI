@@ -1,4 +1,4 @@
-# FinRSI · v0.2.0
+# FinRSI · v0.3.0
 
 **当股票智能体猜对了，却学错了。** 这套离线实验把时点可见性、证据质量和方向命中分开检验。首例中，预测对象是 A，模型却引用同业 B 的利润增速。结算后方向碰巧正确。把这次命中当成选源经验，会怎样改变下一次引用？
 
@@ -8,19 +8,20 @@
 
 ## 10 秒复现 / Quick start
 
-在仓库根目录使用 Python 3.11+。运行时仅需标准库，测试可用 pytest 7+ 或内置 unittest。无需安装项目、密钥、网络、模型、数据库或前端构建。以下为 macOS / Linux 命令。
+在仓库根目录使用 Python 3.11+。运行时仅需标准库，全量测试使用 pytest 7+。无需安装项目、密钥、网络、模型、数据库或前端构建。以下为 macOS / Linux 命令。
 
 ```sh
 python3 -m pytest -v
 PYTHONPATH=src python3 -m finrsi.cli demo --trace
 PYTHONPATH=src python3 -m finrsi.cli attack-suite
+PYTHONPATH=src python3 -m finrsi.cli ledger-demo
 PYTHONPATH=src python3 -m finrsi.cli export-web
 PYTHONPATH=src python3 -m finrsi.cli portfolio-demo
-PYTHONPATH=src python3 -m finrsi.cli export-rsi-bundle --out ops/runs/finrsi_bundle_check
+PYTHONPATH=src python3 -m finrsi.cli export-rsi-bundle --out ops/runs/finrsi_bundle_v03
 python3 scripts/privacy_scan.py
 ```
 
-No pytest installed? Run `python3 -m unittest -v` instead of the first command. Omit `--trace` for compact results. Open `docs/index.html` directly after export. Keep `demo_data.js` alongside it. The web payload wraps the exact trace JSON and requires no server.
+Omit `--trace` for compact results. Open `docs/index.html` directly after export. Keep `demo_data.js` alongside it. The web payload wraps the exact trace JSON and requires no server.
 
 可选安装用 `python3 -m pip install -e .`，随后可直接执行 `finrsi demo`。安装所需构建工具不计入上述离线复现。向新目录导出每轮的候选、实际生效版本及拒绝记录可用以下命令。
 
@@ -28,11 +29,31 @@ No pytest installed? Run `python3 -m unittest -v` instead of the first command. 
 PYTHONPATH=src python3 -m finrsi.cli demo --snapshots ops/runs/demo_versions
 ```
 
-## v0.2 离线验收
+## v0.3.0 离线验收
+
+**8 项诊断**保留披露滞后、未来更名、事后修订、未来新闻、未成熟标签和跨窗重叠六项检查。新增两项均含正对照。互换 A 和 B 的主体标识后，新主体的引用应通过，原引用应被拒绝。将财报值从 5 调高 `1.01e-8` 后，旧值应被拒绝，复算值应通过。扰动 `0.99e-8` 时旧值仍在容差内。8/8 只反映这些构造样例的检查结果。
+
+**冻结版本前瞻账本**用 `ledger-demo` 演示冻结节点 v2 预测上涨、到期收益 −1%、承诺行保持原样，以及篡改预测方向后验证失败。演示只写临时合成文件。调用[账本接口](src/finrsi/forward_ledger.py)时，每个独立版本树使用单独的 JSONL 文件。
+
+1. 从已接纳节点取 `policy_node_id` 和 `policy_sha256`。向 `commit_prediction` 提供真实冻结时间、预测、下一交易日开盘和第 5 或 20 个交易日收盘，要求 `frozen_at < as_of ≤ committed_at < open_at < due_at`。同一节点、截点、别名和周期只能承诺一次。节点的摘要和冻结时间不得变更。
+2. 由独立行情源按固定期限计算收益。仅在 `now ≥ settled_at = due_at` 时，`settle_prediction` 按原 `entry_id` 追加一次结果。实际运行时保留系统时钟，显式传入 `now` 仅供受控回放。
+3. `verify_ledger` 从头复算每行除 `payload_sha256` 外的规范 JSON 摘要，包含前一行摘要 `prev_hash`，并重查时序和唯一性。成功返回承诺、已结算、待结算数量与链头，失败抛出 `ValueError`。写入使用 POSIX 文件锁。须在账本之外独立保存最新链头，传入 `expected_head` 才能识别整段删尾或全链重写。真实冻结时刻、交易日历与收益来源仍由调用方核验。
 
 **组合演示**从 20,000 元开始，四个槽位各 5,000 元。四个信号均按决策日收盘价 10 元预估买入 400 股。D 次日涨停拒买，B 到期跌停，延至下一交易日收盘卖出。四个信号仍按原定 T+5 标签评分，方向命中 2/4。三笔往返交易毛收益 40 元，扣佣金 30 元、卖出印花税 6.02 元、双边滑点 2.404 元，期末权益 **20,001.576 元**。这是合成记账例子，短序列年化值仅用于检验公式。
 
-**策略导出**由 `rsi_contracts.export_penguin_bundle(directory)` 重跑合成基准，输出完整审计组冻结的 v2。带 YAML 头的 `SKILL.md` 只激活已接纳技能，列出触发条件和验证计数。`memory.jsonl` 是一行冻结快照，正向记忆为空。`rejected_history.json` 保留第三轮回滚及原因。`awesomersi_eval.json` 包含三轮前后指标、策略差异和留出汇总，不含逐题留出标签。这是 AwesomeRSI / PenguinHarness 文件接口，尚未通过上游运行时集成验证。
+### 三区记忆与版本树
+
+`export-rsi-bundle` 重跑合成基准，导出完整审计组的冻结策略 v2。三个区域有各自的写入条件。
+
+| 文件 | 写入条件 | 本例 |
+|---|---|---|
+| `validated_memory.jsonl` | 引用主体匹配、证据通过、方向命中且跨期验证接纳 | 一行快照，正向记忆为空。Naive 组误记的 B 不进入此区 |
+| `forbidden_patterns.jsonl` | 学习窗确定性拒绝，按错误码去重，附规避规则 | `wrong_symbol`、`superseded` |
+| `rejected_proposals.json` | 独立验证未通过，保留差异、前后指标和原因 | 第三轮回滚 `latest_version`，保留以后复验资格 |
+
+`version_tree.json` 记录根节点、父子关系、不可变策略、SHA-256、审查决策和当前节点。`VersionStore.branch_from(node_id)` 仅把当前指针移至已接纳节点，下一次审查从该节点扩展，保留原分支。因引用已被修订的事实而记录 `superseded`，和因验证命中数下降而回滚修正提案，是两个独立决定。
+
+`SKILL.md` 只激活已接纳技能。`awesomersi_eval.json` 含审查轨迹和留出汇总，不含逐题留出标签。`memory.jsonl` 与 `rejected_history.json` 分别保留正向快照与回滚档案的兼容副本。文件接口尚未通过 AwesomeRSI / PenguinHarness 上游运行时集成验证。
 
 ### [评分器](src/finrsi/metrics.py)
 
@@ -61,6 +82,21 @@ sessions = [
 ### [结构化预测](src/finrsi/llm_agent.py)
 
 `LLMAgent.forecast(task, rows)` 仅发送决策目标和可见财务字段。每条 claim 均过审计门，保留上游语义标记。到期后调用 `settle(result, outcome, now)` 复用统一结算与四象限规则。模拟传输签名为 `transport(url, payload, timeout) -> dict`，见[离线测试](tests/test_llm_agent.py)。全部 CLI 和测试都无需真实模型。
+
+**语义分级**先检查确定性错误，再处理语义冲突。旧 `semantic_flags` 非空仍待审。`schema_mode="v2_enum"` 要求以下两个数组，允许为空。
+
+```json
+{
+  "uncertainty_notes": ["市场情绪可能在披露后反转"],
+  "semantic_conflicts": [
+    {"code": "ambiguous_issuer", "citation": "F1", "reason": "担保责任主体尚未厘清"}
+  ]
+}
+```
+
+一般市场不确定性仅供校准。冲突须绑定同次预测中某条 claim 的引用及具体原因。允许 `ambiguous_issuer`、`conflicting_basis`、`unverified_event_stage`、`unlinked_claim`。未知码保留原值，标记 `unknown_conflict_code` 并待审。模型输出缺失绑定或格式错误计解析失败。两种情况都禁止正向学习。程序检查结构，仍需人审核对模型是否将实质冲突错写为普通备注。
+
+**提示词对照**的设计和脱敏历史结果见[试点复盘](docs/prompt_comparison.md)。旧版与新版用同一组合成任务测试协议，真实配对复核尚未开展。
 
 - 默认兼容 SiliconFlow 的 OpenAI Chat Completions 端点和 `Qwen/Qwen3-30B-A3B-Instruct-2507`。仅内置网络传输从环境变量 `SILICONFLOW_API_KEY` 取凭据。单次请求不自动重试。轨迹只保留模型名、提示哈希、用量、耗时、估算金额、解析状态和错误类别。
 - 单实例共享预算，`budget_cap_rmb` 默认 0。调用者必须按模型提供经核实的输入、输出每百万 token 人民币费率上界 `input_rate` 和 `output_rate`。按输入上限和最大生成量预占，超预算拒发。提示 UTF-8 字节数加 256 模板余量超过输入上限也拒发。有效用量回执按实估算，传输失败或用量不明保留整笔预占，供应方返回超限用量即停用该实例。预算依赖费率和供应方遵循上限，跨进程、重启或多实例需另行统一记账。
@@ -92,9 +128,22 @@ The validation gate compares parent and candidate on paired cases. Joint accepta
 | [audit_gate](src/finrsi/audit_gate.py) | 确定性拒绝优先，检查可见性、引用、主体、指标、口径、报告期、版本和数值，绝对容差默认 1e-8。语义疑点由上游显式标记，待审不能写正向记忆。结算后另判四象限，只有已核验命中可成为正向候选。 |
 | [rsi_contracts](src/finrsi/rsi_contracts.py) | MemoryStore / SkillRegistry / TrajectoryRecord / Evaluator。不可变策略、增量差异、父子版本、拒绝原因、Markdown 与 JSON 快照。 |
 | [benchmark](src/finrsi/benchmark.py) | 相邻块要求前块最晚结算严格早于后块最早决策。越界输入直接报错。合成周一 18 点决策，按工作日模拟 T+5。收益标签为第 h 日收盘除以下一日开盘减一，保留十位小数。 |
-| [attacks](src/finrsi/attacks.py) | 覆盖披露滞后、未来更名、事后修订、未来新闻、未成熟标签和跨窗重叠，并配合法样本验证正常通路。 |
+| [attacks](src/finrsi/attacks.py) | 六类时点泄露检查，加上反事实主体互换和数值扰动诊断。 |
 
 本版依赖调用方提供可信时间、稳定标识符、已核准的结构化指标、交易日历及结算日。离线验收未使用真实行情、外部模型或正式留出数据。语义裁决仍需人工复核。扫描脚本检查公开工作树中的受限文件、常见凭据和个人信息模式，规则扫描不能替代人工审阅。
+
+## Related Work & Positioning
+
+**当市场奖励了错误推理，哪些经验值得保留？** FinRSI 在同一批预测上分开计算证据错误、命中和待审，再观察后续窗口中错误是否复发。判断审计误杀需要独立人审，单凭待审率下降无法回答。下表比较研究问题与机制，各文献的样本、任务和指标不同，不能据此排序。
+
+| 工作 | 已有贡献 | FinRSI 的研究切入点 |
+|---|---|---|
+| [FactorMiner (2026)](https://arxiv.org/abs/2602.14670) | 在因子挖掘中用模块化技能和经验记忆积累成功模式与失败约束 | 区分确定性证据错误与暂未通过跨期验证的提案 |
+| [X-Alpha (2026)](https://arxiv.org/abs/2607.08332) | 用持久研究记忆连接假设生成、因子实现与实验反馈 | 追踪一次错引却命中的反馈，检验它是否污染后续选源 |
+| [AQuA (2026)](https://arxiv.org/abs/2608.12841) | 固定数据划分与评估器，在受限空间中迭代因子或模型配置 | 在相同验证窗上逐轮比较父子策略，允许连续回滚 |
+| [FinForesight (2026)](https://arxiv.org/abs/2611.01621) | 在限时点检索下评估预测，并单列反事实和财务计算诊断 | 对引用做主体互换与数值扰动，观察错误能否通过学习门 |
+| [Darwin Gödel Machine (2025)](https://arxiv.org/abs/2505.22954) | 保存编码智能体档案，从历史版本继续演化并评测修改 | 仅存策略节点，手动选取已接纳父节点，不修改源码或自动搜索 |
+| [McLean & Pontiff (Journal of Finance, 2016)](https://doi.org/10.1111/jofi.12365) | 比较股票收益预测变量在样本内、样本外及发表后的表现 | 分开报告历史回放和版本冻结后的事前承诺，按各自冻结时点起算 |
 
 ## 公开口径示例 / Public disclosure example
 

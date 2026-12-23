@@ -20,8 +20,9 @@ class GuardTests(unittest.TestCase):
         results = attack_suite()
         self.assertEqual(set(results["checks"]), {
             "disclosure_lag", "delisted_name_leak", "post_hoc_revision",
-            "future_news_leak", "immature_label_leak", "cross_window_overlap"})
-        self.assertEqual((results["blocked"], results["total"]), (6, 6))
+            "future_news_leak", "immature_label_leak", "cross_window_overlap",
+            "counterfactual_issuer_swap", "numeric_perturbation_check"})
+        self.assertEqual((results["blocked"], results["total"]), (8, 8))
 
     def test_offsets_required(self):
         for bad in ("2025-01-01", "2025-01-01T18:00:00", "2025-01-01 00:00:00Z",

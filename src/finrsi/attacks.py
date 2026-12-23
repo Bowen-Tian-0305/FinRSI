@@ -31,6 +31,13 @@ def attack_suite():
     outcome = dict(TARGET, as_of=cutoff, settled_at=later, open_next=100, close_h=101)
     other = dict(as_of=later, settled_at=end)
     check_windows([[outcome], [dict(other, as_of="2025-02-10T15:00:01+08:00")]])
+    # Keep values and fact IDs fixed while swapping both issuers.
+    peer = dict(row, symbol="B", id="peer", value=-3)
+    swapped = [dict(row, symbol="B"), dict(peer, symbol="A")]
+    new_claim = dict(FIELDS, value=-3, citation="peer")
+    updated = dict(forecast, claim=new_claim)
+    perturbed = dict(row, value=row["value"] + 1.01e-8)
+    recomputed = dict(forecast, claim=dict(forecast["claim"], value=perturbed["value"]))
     checks = {
         "disclosure_lag": (get([row], early) is None
                            and get([row], "2025-02-02T23:59:59+08:00") is None
@@ -51,5 +58,15 @@ def attack_suite():
                                 and feedback(forecast, outcome, later) == 0.01),
         "cross_window_overlap": _refused(lambda: check_windows([[outcome], [other]]),
                                          "cross_window_overlap"),
+        "counterfactual_issuer_swap": (
+            get([row, peer], cutoff)["id"] == "original" and get(swapped, cutoff)["id"] == "peer"
+            and assess(swapped, updated)["evidence_ok"]
+            and assess(swapped, forecast)["evidence_errors"] == ["wrong_symbol"]
+            and assess(swapped, dict(forecast, symbol="B"))["evidence_ok"]
+            and assess(swapped, dict(updated, symbol="B"))["evidence_errors"] == ["wrong_symbol"]),
+        "numeric_perturbation_check": (
+            assess([perturbed], forecast)["evidence_errors"] == ["wrong_value"]
+            and assess([perturbed], recomputed)["evidence_ok"]
+            and assess([dict(row, value=5 + 0.99e-8)], forecast)["evidence_ok"]),
     }
     return dict(synthetic=True, checks=checks, blocked=sum(checks.values()), total=len(checks))

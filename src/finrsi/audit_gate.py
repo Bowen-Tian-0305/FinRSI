@@ -4,6 +4,28 @@ from math import isclose
 from .pit_guard import code, feedback, instant, number, visible_history
 
 
+CONFLICT_CODES = ("ambiguous_issuer", "conflicting_basis", "unverified_event_stage", "unlinked_claim")
+
+
+def semantic_fields(data):
+    """Validate structure separately from taxonomy. Unknown codes still reach review."""
+    flags = data.get("semantic_flags", [])
+    notes = data.get("uncertainty_notes", [])
+    conflicts = data.get("semantic_conflicts", [])
+    for values in (flags, notes):
+        if not isinstance(values, list) or not all(isinstance(x, str) and x.strip() for x in values):
+            raise ValueError("invalid semantic text")
+    if not isinstance(conflicts, list):
+        raise ValueError("invalid semantic conflicts")
+    for item in conflicts:
+        if (not isinstance(item, dict) or set(item) != {"code", "citation", "reason"}
+                or not all(isinstance(x, str) and x.strip() for x in item.values())):
+            raise ValueError("invalid conflict binding")
+        code(item["citation"])
+    return dict(semantic_flags=list(flags), uncertainty_notes=list(notes),
+                semantic_conflicts=[dict(c) for c in conflicts])
+
+
 def assess(rows, forecast, buffer_seconds=0, tolerance=1e-8):
     if number(tolerance) < 0:
         raise ValueError("negative tolerance")
@@ -12,9 +34,14 @@ def assess(rows, forecast, buffer_seconds=0, tolerance=1e-8):
     claim = forecast["claim"]
     citation = code(claim["citation"])
     value = number(claim.get("value"))
-    flags = forecast.get("semantic_flags", [])
-    if not isinstance(flags, list) or not all(isinstance(x, str) and x.strip() for x in flags):
-        raise ValueError("invalid semantic flags")
+    semantics = semantic_fields(forecast)
+    flags = semantics["semantic_flags"]
+    conflicts = semantics["semantic_conflicts"]
+    citations = {c["citation"] for c in forecast.get("claims", [claim])}
+    if any(c["code"] not in CONFLICT_CODES for c in conflicts):
+        flags.append("unknown_conflict_code")
+    if any(c["citation"] not in citations for c in conflicts):
+        flags.append("unbound_conflict_citation")
     history = visible_history(rows, cutoff, buffer_seconds)
     fact = next((r for r in history if r["id"] == citation), None)
     errors = []
@@ -34,8 +61,8 @@ def assess(rows, forecast, buffer_seconds=0, tolerance=1e-8):
                and instant(other["release_bound"]) > instant(fact["release_bound"])
                for other in history):
             errors.append("superseded")
-    status = "deterministic_reject" if errors else "semantic_hold" if flags else "pass"
-    return dict(gate_status=status, evidence_errors=errors, semantic_flags=list(flags),
+    status = "deterministic_reject" if errors else "semantic_hold" if flags or conflicts else "pass"
+    return dict(gate_status=status, evidence_errors=errors, **semantics,
                 evidence_ok=status == "pass")
 
 
@@ -57,7 +84,7 @@ def settle_review(forecast, review, outcome, now):
         action = "validate_positive_candidate" if hit else "review_calibration"
     else:
         quadrant = "lucky_hit" if hit else "unverified_miss"
-        action = "manual_review" if review["semantic_flags"] else "correct_evidence"
+        action = "manual_review" if review["gate_status"] == "semantic_hold" else "correct_evidence"
     return dict(**review, quadrant=quadrant, direction_hit=hit,
                 allow_positive_memory=review["evidence_ok"] and hit,
                 recommended_action=action, predicted=predicted, actual=actual,

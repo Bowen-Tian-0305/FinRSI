@@ -48,6 +48,40 @@ def portfolio_demo():
                 portfolio=backtest(sessions, initial_cash=20000, slots=4))
 
 
+def ledger_demo():
+    """Use a disposable synthetic ledger and a separate damaged copy."""
+    from tempfile import TemporaryDirectory
+    from .forward_ledger import commit_prediction, settle_prediction, verify_ledger
+
+    group = run()["groups"]["Audit-Gated RSI"]
+    tree = group["version_tree"]
+    node = next(n for n in tree["nodes"] if n["node_id"] == tree["active_node_id"])
+    due = "2026-04-20T15:00:00+08:00"
+    with TemporaryDirectory() as temp:
+        ledger = Path(temp) / "forward.jsonl"
+        prediction = commit_prediction(
+            ledger, entry_id="case-1", policy_node_id=node["node_id"],
+            policy_sha256=node["policy_sha256"], frozen_at="2026-04-10T18:00:00+08:00",
+            as_of="2026-04-13T18:00:00+08:00", symbol_alias="A", horizon_sessions=5,
+            direction="up", prob_up=.6, rank_score=.2, open_at="2026-04-14T09:30:00+08:00",
+            due_at=due, now="2026-04-13T18:01:00+08:00")
+        original = ledger.read_bytes()
+        settlement = settle_prediction(ledger, entry_id=prediction["entry_id"],
+                                       realized_return=-.01, settled_at=due, now=due)
+        stats = verify_ledger(ledger, now=due, expected_head=settlement["payload_sha256"])
+        damaged = Path(temp) / "damaged.jsonl"
+        damaged.write_bytes(ledger.read_bytes().replace(b'"up"', b'"down"'))
+        try:
+            verify_ledger(damaged, now=due)
+        except ValueError as exc:
+            if str(exc) != "broken hash chain":
+                raise
+        else:
+            raise RuntimeError("tampering undetected")
+        return dict(synthetic=True, prediction=prediction, settlement=settlement, **stats,
+                    original_preserved=ledger.read_bytes().startswith(original), tamper_detected=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -55,6 +89,7 @@ def main():
     demo.add_argument("--trace", action="store_true")
     demo.add_argument("--snapshots", type=Path, help="export per-group version history")
     commands.add_parser("attack-suite")
+    commands.add_parser("ledger-demo")
     web = commands.add_parser("export-web")
     web.add_argument("--output", type=Path, default=Path("docs/demo_data.js"))
     bundle = commands.add_parser("export-rsi-bundle")
@@ -68,6 +103,8 @@ def main():
     if args.command == "export-rsi-bundle":
         from .rsi_contracts import export_penguin_bundle
         print(encode(export_penguin_bundle(args.out)))
+    elif args.command == "ledger-demo":
+        print(encode(ledger_demo()))
     elif args.command == "portfolio-demo":
         print(encode(portfolio_demo()))
     elif args.command == "export-web":

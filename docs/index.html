@@ -39,6 +39,12 @@ article{padding:22px}
 .rollback,.warning{color:var(--rust);background:#ffede4}
 .skip{color:var(--muted);background:#edf1f2}
 dl{margin:12px 0}
+#governance{margin-top:14px}
+#governance dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:14px}
+#governance dl div{display:block;background:#f5f8f7;border:0;border-radius:9px;padding:14px}
+#governance dd{text-align:left;margin:5px 0 0;overflow-wrap:anywhere}
+#governance p{margin-bottom:0}
+#digest{overflow-wrap:anywhere;display:block}
 dl div{display:flex;justify-content:space-between;gap:8px;padding:9px 0;border-bottom:1px solid var(--line)}
 dt{color:var(--muted)}dd{margin:0;text-align:right;font-weight:600}
 #rounds{grid-template-columns:repeat(3,1fr);margin:15px 0}
@@ -56,7 +62,7 @@ footer{color:var(--muted);padding-top:18px;font-size:13px}
 </style>
 </head>
 <body>
-<header><div><strong>FinRSI</strong><span>Synthetic Pre-Kickoff Prototype · 仅用于算法与协议验证，不代表真实投资收益</span></div></header>
+<header><div><strong>FinRSI · v0.3.0</strong><span>Synthetic Pre-Kickoff Prototype · 仅用于算法与协议验证，不代表真实投资收益</span></div></header>
 <main>
 <div class="kicker" id="title"></div>
 <h1>方向猜对了，经验就值得记住吗？</h1>
@@ -68,7 +74,22 @@ footer{color:var(--muted);padding-top:18px;font-size:13px}
 <p>每轮对照当前版本与候选版本。箭头两侧为同一验证窗的通过数和命中数。</p>
 <div id="rounds"></div><div id="policy"></div></article>
 </div>
+<article id="governance" aria-live="polite">
+<div class="kicker">Memory / 三区记录</div>
+<h2>这组策略留下了什么？</h2>
+<dl>
+<div><dt>验证通过的正向记忆</dt><dd id="validated"></dd></div>
+<div><dt>确定性错误码</dt><dd id="forbidden"></dd></div>
+<div><dt>回滚提案</dt><dd id="rejected"></dd></div>
+</dl>
+<p id="explanation"></p>
+<code id="digest"></code>
+</article>
 <details><summary>核对当前组完整 JSON · 包含逐例证据、语义待审和版本差异</summary><pre id="raw"></pre></details>
+<details><summary>审计规则与离线复核</summary>
+<p>确定性错误优先拒绝。市场随机性只作校准备注。证据冲突与旧语义标记进入待审区，无法成为正向经验。</p>
+<p><code>attack-suite</code> 检验六类泄露及主体互换、数值扰动。<code>ledger-demo</code> 演示冻结策略的事前承诺、到期结算与篡改检测。</p>
+</details>
 <footer>FinRSI · 离线合成演示 · 数据由 finrsi.cli export-web 生成 · 不构成投资建议</footer>
 </main>
 <script src="demo_data.js"></script>
@@ -102,6 +123,13 @@ function select(name){
     return '<div class="round"><div class="flex"><small>R'+r.round+'</small><span class="tag '+r.decision+'">'+decisions[r.decision]+'</span></div><b>'+(r.diff.skills_added.join(', ')||'无提案')+'</b>证据 '+counts('evidence')+'<br>方向 '+counts('hits')+'<p>'+reasons[r.reason]+'<br>生效版本 v'+r.active.version+'</p></div>'
   }).join('')
   el('policy').textContent='留出冻结 v'+g.frozen.version+' · '+(g.frozen.skills.join(' + ')||'无新增规则')+' · 来源记忆 '+(g.frozen.memories.join(', ')||'无')
+  const node=g.version_tree.nodes.find(n=>n.node_id===g.version_tree.active_node_id)
+  el('validated').textContent=g.validated_memories.join(', ')||'无'
+  el('forbidden').textContent=g.forbidden_patterns.map(p=>p.trigger_error).join(' · ')||'无'
+  el('rejected').textContent=g.rejected_proposals.map(r=>r.diff.skills_added.join(', ')+'（'+reasons[r.reason]+'）').join(' · ')||'无'
+  el('explanation').textContent=name==='Naive RSI'?'仅按命中学到的来源未通过证据审计，单独保留在该组。':
+    name==='Static'?'静态组只参与评测，不积累经验。':'错误码来自学习窗。回滚提案独立存档，仍可再次验证。'
+  el('digest').textContent='冻结节点 '+node.node_id+' · SHA-256 '+node.policy_sha256
   el('raw').textContent=JSON.stringify(g,null,2)
 }
 select('Audit-Gated RSI')

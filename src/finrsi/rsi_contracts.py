@@ -1,8 +1,12 @@
 """Small filesystem-exportable contracts. A rejected candidate never becomes the parent."""
+import hashlib
 import json
+from copy import deepcopy
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Protocol, Tuple
+
+from .pit_guard import instant
 
 
 class MemoryStore(Protocol):
@@ -19,11 +23,32 @@ class Policy:
     skills: Tuple[str, ...] = ()
     memories: Tuple[str, ...] = ()
 
+    def __post_init__(self):
+        for values in (self.skills, self.memories):
+            if not isinstance(values, tuple) or any(not isinstance(v, str) or not v.strip() for v in values):
+                raise ValueError("expected immutable policy strings")
+
     def recall(self):
         return self.memories
 
     def enabled(self, skill):
         return skill in self.skills
+
+
+@dataclass(frozen=True)
+class VersionNode:
+    node_id: str
+    parent_id: str | None
+    policy_sha256: str
+    policy: Policy
+    decision: str
+    reason: str
+
+    @classmethod
+    def create(cls, index, parent_id, policy, decision, reason):
+        payload = json.dumps(asdict(policy), sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        return cls(f"v{index}", parent_id, hashlib.sha256(payload.encode()).hexdigest(),
+                   policy, decision, reason)
 
 
 @dataclass(frozen=True)
@@ -39,6 +64,9 @@ class TrajectoryRecord:
     after: dict
     decision: str
     reason: str
+    node_id: str
+    parent_id: str
+    policy_sha256: str
 
 
 class Evaluator(Protocol):
@@ -70,20 +98,87 @@ def verdict(before, after, mode):
     return "lucky_increased" if after["lucky"] > before["lucky"] else "no_strict_gain"
 
 
+AVOIDANCE = {
+    "not_yet_available": "Wait for point-in-time availability.",
+    "unknown_citation": "Require an existing citation id.",
+    "wrong_symbol": "Match the issuer to the forecast target.",
+    "wrong_metric": "Check the metric identifier.",
+    "wrong_basis": "Match the reporting basis.",
+    "wrong_period": "Check the reporting period.",
+    "wrong_value": "Recompute the cited value within absolute tolerance.",
+    "superseded": "Check for a later visible revision of the same fact.",
+}
+
+
 class VersionStore:
+    """One archive per ablation. Branching moves only the active pointer."""
+
     def __init__(self):
-        self.active = Policy()
-        self.history = []
+        root = VersionNode.create(0, None, Policy(), "accept", "baseline")
+        self._nodes = {root.node_id: root}
+        self._head = root
+        self._history = []
+        self._errors = set()
+        self._mode = None
+
+    @property
+    def active(self):
+        return self._head.policy
+
+    @property
+    def active_node(self):
+        return self._head
+
+    @property
+    def nodes(self):
+        return tuple(self._nodes.values())
+
+    @property
+    def history(self):
+        return deepcopy(self._history)
+
+    @property
+    def validated_memories(self):
+        # Market-only source reuse is deliberately unverified in the Naive arm.
+        return self.active.memories if self._mode == "joint" else ()
+
+    @property
+    def forbidden_patterns(self):
+        return [dict(trigger_error=e, avoidance_rule=AVOIDANCE[e]) for e in sorted(self._errors)]
+
+    @property
+    def rejected_proposals(self):
+        return [asdict(r) for r in self._history if r.decision == "rollback"]
+
+    def record_audit(self, review):
+        if review.get("gate_status") == "deterministic_reject":
+            self._errors.update(e for e in review["evidence_errors"] if e in AVOIDANCE)
+
+    def branch_from(self, node_id):
+        node = self._nodes.get(node_id)
+        if node is None or node.decision != "accept":
+            raise ValueError("branch needs an accepted node")
+        self._head = node
+        return self
+
+    def version_tree(self):
+        return dict(active_node_id=self._head.node_id, nodes=[asdict(n) for n in self.nodes])
 
     def review(self, skill, memory, evaluate: Evaluator, mode, learned_at, checked_at,
                *, source_audit=None):
         parent = self.active
-        index = len(self.history) + 1
+        index = len(self._history) + 1
+        if self._mode is not None and self._mode != mode:
+            raise ValueError("cannot mix ablations")
+        if mode == "static" and skill:
+            raise ValueError("static policy cannot learn")
         if memory and not skill:
             raise ValueError("unbound memory")
         if memory and mode != "market":
             proof = source_audit or {}
             if not (mode == "joint" and proof.get("gate_status") == "pass"
+                    and proof.get("evidence_ok") is True and not proof.get("evidence_errors")
+                    and not proof.get("semantic_flags") and not proof.get("semantic_conflicts")
                     and proof.get("direction_hit") is True
                     and proof.get("allow_positive_memory") is True
                     and proof.get("cited_symbol") == memory):
@@ -94,19 +189,30 @@ class VersionStore:
         if skill:
             memories = parent.memories + ((memory,) if memory else ())
             candidate = Policy(index, parent.skills + (skill,), memories)
-        before = evaluate(parent)
+        before = deepcopy(evaluate(parent))
         after = evaluate(candidate) if skill else before
         reason = verdict(before, after, mode) if skill else "no_proposal"
         if reason == "improved":
+            if memory and mode == "joint" and not (
+                instant(proof.get("settled_at")) <= instant(learned_at) < instant(checked_at)
+            ):
+                raise ValueError("invalid validation clock")
             decision = "accept"
-            self.active = candidate
         else:
             decision = "rollback" if skill else "skip"
-            self.active = parent
+        node = VersionNode.create(index, self._head.node_id, candidate, decision, reason)
+        active = candidate if decision == "accept" else parent
         diff = {"skills_added": [skill] if skill else [], "memory_added": [memory] if memory else []}
-        record = TrajectoryRecord(index, learned_at, checked_at, parent, candidate, self.active,
-                                  diff, before, after, decision, reason)
-        self.history.append(record)
+        record = TrajectoryRecord(index, learned_at, checked_at, parent, candidate, active,
+                                  diff, before, after, decision, reason,
+                                  node.node_id, node.parent_id, node.policy_sha256)
+        self._history.append(deepcopy(record))
+        self._mode = mode
+        self._nodes[node.node_id] = node
+        if decision == "accept":
+            self._head = node
+        if source_audit and mode in ("joint", "evidence"):
+            self.record_audit(source_audit)
         return record
 
     def export(self, directory):
@@ -121,7 +227,9 @@ class VersionStore:
                 lines = [f"# {label} v{policy.version}", "## Skills", *policy.skills,
                          "## Memory", *policy.recall()]
                 (folder / (label + ".md")).write_text("\n\n".join(lines) + "\n", encoding="utf-8")
-        rejected = [asdict(r) for r in self.history if r.decision == "rollback"]
+        (root / "version_tree.json").write_text(json.dumps(self.version_tree(), indent=2) + "\n",
+                                                  encoding="utf-8")
+        rejected = self.rejected_proposals
         (root / "rejected.json").write_text(json.dumps(rejected, indent=2, allow_nan=False)
                                              + "\n", encoding="utf-8")
 
@@ -160,19 +268,23 @@ def export_penguin_bundle(directory):
                          f'hits {before["hits"]} → {after["hits"]}, '
                          f'lucky hits {before["lucky"]} → {after["lucky"]}.')
     lines += ["", "Reproduce with `python3 -m finrsi.cli demo --trace`.",
-              "Never activate rolled-back candidates from rejected_history.json.", ""]
-    rejected = [r for r in joint["rounds"] if r["decision"] == "rollback"]
+              "Keep rejected_proposals.json for review only. Rollback does not establish a forbidden pattern.", ""]
+    rejected = joint["rejected_proposals"]
     evaluation = dict(synthetic=True, version=__version__, benchmark=result["benchmark"],
                       group=group, **joint)
     # A snapshot with an empty list is meaningful: no positive memory was admitted.
     snapshot = dict(synthetic=True, group=group, policy_version=policy["version"],
-                    memories=policy["memories"])
+                    memories=joint["validated_memories"])
 
     def encode(item):
         return json.dumps(item, ensure_ascii=False, sort_keys=True, allow_nan=False) + "\n"
 
     files = {"SKILL.md": "\n".join(lines), "memory.jsonl": encode(snapshot),
-             "rejected_history.json": encode(rejected), "awesomersi_eval.json": encode(evaluation)}
+             "validated_memory.jsonl": encode(snapshot),
+             "forbidden_patterns.jsonl": "".join(map(encode, joint["forbidden_patterns"])),
+             "version_tree.json": encode(joint["version_tree"]),
+             "rejected_proposals.json": encode(rejected), "rejected_history.json": encode(rejected),
+             "awesomersi_eval.json": encode(evaluation)}
     for name, content in files.items():
         (root / name).write_text(content, encoding="utf-8")
     return dict(synthetic=True, version=__version__, policy_version=policy["version"],

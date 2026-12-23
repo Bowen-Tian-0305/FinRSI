@@ -160,3 +160,45 @@ class AgentTests(unittest.TestCase):
             self.assertEqual(agent.forecast(task, self.rows)["trace"]["error_type"], reason)
         self.assertEqual(len(agent.traces), 2)
         transport.assert_not_called()
+
+    def test_enum_prompt_merges_trusted_conflicts(self):
+        item = prediction(uncertainty_notes=["Market noise"], semantic_conflicts=[])
+        del item["semantic_flags"]
+        send = Mock(return_value=response(json.dumps(item)))
+        agent = llm.LLMAgent(input_rate=1, output_rate=2, budget_cap_rmb=1,
+                             schema_mode="v2_enum", transport=send)
+        result = agent.forecast(self.task, self.rows)
+        self.assertTrue(result["review"]["evidence_ok"])
+        conflict = dict(citation="B1.1-base", code="ambiguous_issuer", reason="Guarantee")
+        task = dict(self.task, semantic_conflicts=[conflict], uncertainty_notes=["Macro"])
+        result = agent.forecast(task, self.rows)
+        self.assertEqual(result["review"]["gate_status"], "semantic_hold")
+        self.assertEqual(result["review"]["uncertainty_notes"], ["Macro", "Market noise"])
+        self.assertEqual(result["review"]["semantic_conflicts"], [conflict])
+        self.assertFalse(llm.settle(result, self.outcome, self.now)["allow_positive_memory"])
+
+    def test_conflict_binding_and_legacy_fail_closed(self):
+        issue = dict(citation="B1.1-base", code="new", reason="specific conflict")
+        item = prediction(uncertainty_notes=[], semantic_conflicts=[issue])
+        send = Mock(return_value=response(json.dumps(item)))
+        result = client(send).forecast(self.task, self.rows)
+        self.assertTrue(result["parse_ok"])
+        self.assertEqual(result["review"]["gate_status"], "semantic_hold")
+        self.assertIn("unknown_conflict_code", result["review"]["semantic_flags"])
+        for change in [dict(uncertainty_notes=[1]), dict(semantic_conflicts="None"),
+                       dict(semantic_conflicts=[dict(issue, citation="unrelated")]),
+                       dict(semantic_conflicts=[dict(issue, reason="")])]:
+            with self.assertRaises(ValueError):
+                llm.parse_prediction(json.dumps(dict(item, **change)))
+        with self.assertRaises(ValueError):
+            llm.parse_prediction(json.dumps(prediction()), schema_mode="v2_enum")
+        with self.assertRaises(ValueError):
+            llm.LLMAgent(input_rate=1, output_rate=1, schema_mode="other")
+
+    def test_conflict_does_not_hide_bad_claim_in_multi_claim_response(self):
+        good = prediction()["claims"][0]
+        issue = dict(citation=good["citation"], code="unverified_event_stage", reason="Stage")
+        item = prediction(claims=[dict(good, value=123), good], semantic_conflicts=[issue])
+        result = client(Mock(return_value=response(json.dumps(item)))).forecast(self.task, self.rows)
+        self.assertEqual(result["review"]["gate_status"], "deterministic_reject")
+        self.assertEqual(result["review"]["evidence_errors"], ["wrong_value"])

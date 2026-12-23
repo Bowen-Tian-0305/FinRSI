@@ -77,3 +77,36 @@ class AuditTests(unittest.TestCase):
                        dict(claim=dict(self.good, value=float("nan")))):
             with self.assertRaises(ValueError):
                 self.review(**change)
+
+    def test_notes_are_calibration_only(self):
+        notes = ["Macro volatility"]
+        result = self.review(claim=self.good, uncertainty_notes=notes, semantic_conflicts=[])
+        self.assertEqual(result["uncertainty_notes"], notes)
+        self.assertTrue(result["allow_positive_memory"])
+        self.assertEqual(self.review(claim=self.good, uncertainty_notes=notes,
+                                     semantic_flags=["old"])["gate_status"], "semantic_hold")
+
+    def test_all_conflicts_unknowns_and_priority(self):
+        from finrsi.audit_gate import CONFLICT_CODES
+        self.assertEqual(CONFLICT_CODES, ("ambiguous_issuer", "conflicting_basis",
+                                          "unverified_event_stage", "unlinked_claim"))
+        for code in (*CONFLICT_CODES, "new_code"):
+            conflict = dict(code=code, citation=self.good["citation"], reason="Unresolved")
+            row = self.review(claim=self.good, semantic_conflicts=[conflict])
+            self.assertEqual(row["gate_status"], "semantic_hold")
+            self.assertFalse(row["allow_positive_memory"])
+            self.assertEqual("unknown_conflict_code" in row["semantic_flags"], code == "new_code")
+            self.assertEqual(row["recommended_action"], "manual_review")
+            bad = self.review(claim=dict(self.good, value=76), semantic_conflicts=[conflict])
+            self.assertEqual(bad["gate_status"], "deterministic_reject")
+            self.assertEqual(bad["recommended_action"], "correct_evidence")
+
+    def test_invalid_bindings(self):
+        conflict = dict(code="unlinked_claim", citation="missing", reason="missing link")
+        row = self.review(claim=self.good, semantic_conflicts=[conflict])
+        self.assertIn("unbound_conflict_citation", row["semantic_flags"])
+        self.assertFalse(row["evidence_ok"])
+        for invalid in (None, {}, [dict(conflict, reason=" ")], [dict(conflict, citation="")],
+                        [dict(conflict, extra=True)], [{"code": "ambiguous_issuer"}]):
+            with self.assertRaises(ValueError):
+                self.review(claim=self.good, semantic_conflicts=invalid)

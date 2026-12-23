@@ -68,7 +68,7 @@ def evaluate(block, policy, now):
         claim = forecast["claim"]
         cited = next(row for row in visible if row["id"] == claim["citation"])
         review = audit(rows, forecast, outcome, now)
-        records.append(dict(review, **task, settled_at=outcome["settled_at"],
+        records.append(dict(task, **review, settled_at=outcome["settled_at"],
                             claim=claim, cited_symbol=cited["symbol"],
                             visible_ids=[r["id"] for r in visible]))
     return records
@@ -79,7 +79,10 @@ def learning_view(records, mode):
     if mode == "static":
         return []
     if mode == "evidence":
-        keys = ("semantic_flags", "evidence_errors")
+        # Retain conflict presence without passing free-form reasons across the ablation.
+        return [dict(semantic_flags=row["semantic_flags"] + [
+                    c["code"] for c in row.get("semantic_conflicts", [])],
+                     evidence_errors=row["evidence_errors"]) for row in records]
     elif mode == "market":
         keys = ("direction_hit", "predicted", "claim", "cited_symbol")
     elif mode == "joint":
@@ -98,7 +101,7 @@ def propose(records, policy, mode):
             if row["direction_hit"] and not policy.enabled("reuse_source"):
                 return "reuse_source", row["cited_symbol"]
         else:
-            if row["semantic_flags"]:
+            if row["semantic_flags"] or row.get("semantic_conflicts"):
                 continue
             for error, skill in (("wrong_symbol", "same_issuer"), ("superseded", "latest_version")):
                 if error in row["evidence_errors"] and not policy.enabled(skill):
@@ -129,6 +132,9 @@ def _run_group(blocks, mode, trace, directory):
         learn, validation = blocks[2*i:2*i+2]
         learned_at, checked_at = settled(learn), settled(validation)
         training = evaluate(learn, store.active, learned_at)
+        if mode in ("joint", "evidence"):
+            for row in training:
+                store.record_audit(row)
         skill, memory = propose(learning_view(training, mode), store.active, mode)
         trials = {}
 
@@ -146,6 +152,8 @@ def _run_group(blocks, mode, trace, directory):
         store.export(Path(directory) / mode)
     final = evaluate(blocks[-1], store.active, settled(blocks[-1]))
     result = dict(rounds=history, frozen=asdict(store.active), holdout=metrics(final),
+                  version_tree=store.version_tree(), validated_memories=store.validated_memories,
+                  forbidden_patterns=store.forbidden_patterns, rejected_proposals=store.rejected_proposals,
                   reviews=len(history), accepted=sum(r["decision"] == "accept" for r in history))
     if trace:
         result["holdout_rows"] = final

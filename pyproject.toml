@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "finrsi"
-version = "0.3.0"
+version = "0.4.0"
 description = "Offline point-in-time evidence audits and walk-forward learning"
 requires-python = ">=3.11"
 license = {file = "LICENSE"}

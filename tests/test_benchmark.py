@@ -172,7 +172,11 @@ class ReleaseTests(unittest.TestCase):
                          "488cb23d0c21b454691d6c36b1ab6729c80ea20576591eac120871669c5aef07")
 
     def test_frozen_bundle(self):
+        import tomllib
         from finrsi import __version__
+        self.assertEqual(__version__, "0.4.0")
+        self.assertEqual(tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"],
+                         __version__)
         with TemporaryDirectory(dir=ROOT / "tests") as temp:
             root = Path(temp)
             info = json.loads(cli("export-rsi-bundle", "--out", temp))
@@ -185,7 +189,7 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(sorted(files), info["files"])
             skill = files["SKILL.md"].decode()
             self.assertTrue(skill.startswith("---\nname: "))
-            for item in ('version: "0.3.0"', "## Trigger conditions", "## Validation evidence",
+            for item in (f'version: "{__version__}"', "## Trigger conditions", "## Validation evidence",
                          "same_issuer", "margin_2pp", "evidence 3 → 5"):
                 self.assertIn(item, skill)
             self.assertNotIn("latest_version", skill)

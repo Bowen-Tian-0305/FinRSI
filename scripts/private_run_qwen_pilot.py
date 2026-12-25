@@ -245,11 +245,11 @@ def get_news(tasks, anonymize=True, no_db=False):
 
 
 @contextmanager
-def shared_budget(cap):
+def shared_budget(cap, *, namespace=None):
     """Lock across probes, reruns and output directories. Crash leaves the reserve charged."""
     import fcntl
 
-    path = private_dir(PRIVATE.name) / "budget.log"
+    path = private_dir(namespace or PRIVATE.name) / "budget.log"
     with os.fdopen(os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600),
                    "a+", encoding="ascii") as ledger:
         fcntl.flock(ledger, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -282,6 +282,7 @@ FORECAST_BASE = (
     "the system constraints. "
 )
 FORECAST_TASK = FORECAST_BASE + "Mark unresolved attribution or causality in semantic_flags."
+FORECAST_TASK_DECOUPLED = FORECAST_BASE + "Put limitations in uncertainty_notes."
 FORECAST_TASK_ENUM = FORECAST_BASE + (
     "Record general macro, sentiment or market randomness only in uncertainty_notes. "
     "Use semantic_conflicts only for a specific unresolved issue tied to a cited claim: "
@@ -370,7 +371,8 @@ class PilotAgent(llm.LLMAgent):
         return super()._call(messages, trace)
 
     def predict(self, task, mode, news, rule=None):
-        instruction = FORECAST_TASK if self.schema_mode == "v1_legacy" else FORECAST_TASK_ENUM
+        instruction = {"v1_legacy": FORECAST_TASK, "v2_enum": FORECAST_TASK_ENUM,
+                       "v3_decoupled": FORECAST_TASK_DECOUPLED}[self.schema_mode]
         self.context = dict(instruction=instruction, market=task.market, news_mode=mode, news=news)
         if rule:
             self.context["active_skill"] = rule
@@ -425,11 +427,16 @@ def usage(traces):
                 avg_latency_ms=mean("latency_ms"), avg_estimated_cost_rmb=mean("estimated_cost_rmb"))
 
 
-def run_pilot(tasks, bars, agent, *, no_db=False, anonymize=True, limit=16):
+def run_pilot(tasks, bars, agent, *, no_db=False, anonymize=True, limit=16,
+              frozen_news=None, finish_parent=False):
+    """Optional prevalidated news prevents re-querying a rolling archive during pairing."""
     check_tasks(tasks)
     if not 1 <= limit <= 16:
         raise ValueError("invalid probe size")
-    mode, news = get_news(tasks[:limit], anonymize, no_db)
+    mode, news = (get_news(tasks[:limit], anonymize, no_db)
+                  if frozen_news is None else frozen_news)
+    if len(news) != limit:
+        raise ValueError("misaligned news")
     groups = {"Learn_1": [], "Val_1_v0": [], "Val_1_v1": []}
     learn, parent, candidate = groups["Learn_1"], groups["Val_1_v0"], groups["Val_1_v1"]
     recoverable = (None, "invalid_prediction", "invalid_response")
@@ -439,14 +446,16 @@ def run_pilot(tasks, bars, agent, *, no_db=False, anonymize=True, limit=16):
     for i, task in enumerate(tasks[:limit]):
         if i == 8:
             proposal = agent.propose(learn)
-            if not proposal:
-                decision, reason = "rollback", agent.traces[-1]["error_type"]
-                break
-            if anonymize:
+            if proposal and anonymize:
                 proposal["rule_text"] = redact(proposal["rule_text"])
                 if len(proposal["rule_text"]) > 120:
-                    decision, reason = "rollback", "invalid_skill"
+                    proposal = None
+            if not proposal:
+                error = agent.traces[-1]["error_type"] or "invalid_skill"
+                if not finish_parent or error not in ("invalid_skill", "invalid_response"):
+                    decision, reason = "rollback", error
                     break
+                decision, reason = "parent_only", error
         # Both versions see identical frozen context. Seal both predictions before settlement.
         pair = [(learn if i < 8 else parent, agent.predict(task, mode, news[i]))]
         if proposal and pair[0][1]["trace"]["error_type"] in recoverable:
@@ -464,7 +473,9 @@ def run_pilot(tasks, bars, agent, *, no_db=False, anonymize=True, limit=16):
                             news=news[i], attempts=attempts, outcome=outcome))
         if decision == "rollback":
             break
-    if decision != "rollback" and limit == 16:
+    if decision == "parent_only":
+        decision = "rollback"
+    elif decision != "rollback" and limit == 16:
         if len(parent) != 8 or len(candidate) != 8:
             raise ValueError("unpaired validation")
         store = rsi.VersionStore()

@@ -179,6 +179,7 @@ class VersionStore:
             if not (mode == "joint" and proof.get("gate_status") == "pass"
                     and proof.get("evidence_ok") is True and not proof.get("evidence_errors")
                     and not proof.get("semantic_flags") and not proof.get("semantic_conflicts")
+                    and not proof.get("context_conflicts")
                     and proof.get("direction_hit") is True
                     and proof.get("allow_positive_memory") is True
                     and proof.get("cited_symbol") == memory):

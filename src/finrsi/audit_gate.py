@@ -26,6 +26,45 @@ def semantic_fields(data):
                 semantic_conflicts=[dict(c) for c in conflicts])
 
 
+def external_conflicts(items):
+    """Accept upstream codes or structured observations, never model prose."""
+    if not isinstance(items, list):
+        raise ValueError("invalid context conflicts")
+    result = []
+    for item in items:
+        if isinstance(item, str):
+            item = {"code": item}
+        if not isinstance(item, dict) or not item.keys() <= {"code", "citation", "reason"}:
+            raise ValueError("invalid context conflict")
+        code(item.get("code"))
+        if "citation" in item:
+            code(item["citation"])
+        if "reason" in item and not (isinstance(item["reason"], str) and item["reason"].strip()):
+            raise ValueError("invalid context reason")
+        result.append(dict(item))
+    return result
+
+
+def _context_conflicts(history, forecast):
+    symbol = code(forecast["symbol"])
+    conflicts = external_conflicts(forecast.get("context_conflicts", []))
+    bases = {}
+    for fact in history:
+        if fact["symbol"] == symbol:
+            key = fact["metric"], fact["period_end"]
+            bases.setdefault(key, set()).add(fact["basis"])
+    for (metric, period), values in sorted(bases.items()):
+        if len(values) > 1:
+            conflicts.append(dict(code="conflicting_basis", metric=metric, period_end=period,
+                                  bases=sorted(values)))
+    return conflicts
+
+
+def detect_context_conflicts(rows, forecast, buffer_seconds=0):
+    """Inspect only target facts visible at the cutoff and trusted task annotations."""
+    return _context_conflicts(visible_history(rows, forecast["as_of"], buffer_seconds), forecast)
+
+
 def assess(rows, forecast, buffer_seconds=0, tolerance=1e-8):
     if number(tolerance) < 0:
         raise ValueError("negative tolerance")
@@ -34,7 +73,9 @@ def assess(rows, forecast, buffer_seconds=0, tolerance=1e-8):
     claim = forecast["claim"]
     citation = code(claim["citation"])
     value = number(claim.get("value"))
-    semantics = semantic_fields(forecast)
+    decoupled = "context_conflicts" in forecast or forecast.get("schema_mode") == "v3_decoupled"
+    semantics = semantic_fields({"uncertainty_notes": forecast.get("uncertainty_notes", [])}
+                                if decoupled else forecast)
     flags = semantics["semantic_flags"]
     conflicts = semantics["semantic_conflicts"]
     citations = {c["citation"] for c in forecast.get("claims", [claim])}
@@ -42,7 +83,10 @@ def assess(rows, forecast, buffer_seconds=0, tolerance=1e-8):
         flags.append("unknown_conflict_code")
     if any(c["citation"] not in citations for c in conflicts):
         flags.append("unbound_conflict_citation")
+    rows = list(rows)
     history = visible_history(rows, cutoff, buffer_seconds)
+    if decoupled:
+        conflicts = semantics["context_conflicts"] = _context_conflicts(history, forecast)
     fact = next((r for r in history if r["id"] == citation), None)
     errors = []
     if fact is None:

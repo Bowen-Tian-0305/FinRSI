@@ -146,13 +146,23 @@ def settle_prediction(path, *, entry_id, realized_return, settled_at, now=None):
                               settled_at=settled_at), now)
 
 
-def verify_ledger(path, *, now=None, expected_head=None):
-    """Raise ValueError on failure. Pin an external head to detect tail removal."""
+def _read_chain(path, now):
     import fcntl
 
     with Path(path).open("rb") as stream:
         fcntl.flock(stream, fcntl.LOCK_SH)
-        chain = _Chain(now).read(stream)
+        return _Chain(now).read(stream)
+
+
+def verified_entries(path, *, now=None):
+    """Read commitments and settled IDs in one verified snapshot under the same lock."""
+    chain = _read_chain(path, now)
+    return list(chain.predictions.values()), chain.settled
+
+
+def verify_ledger(path, *, now=None, expected_head=None):
+    """Raise ValueError on failure. Pin an external head to detect tail removal."""
+    chain = _read_chain(path, now)
     if expected_head is not None and expected_head != chain.head:
         raise ValueError("ledger head mismatch")
     count, settled = len(chain.predictions), len(chain.settled)

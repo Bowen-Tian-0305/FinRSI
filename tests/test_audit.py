@@ -110,3 +110,28 @@ class AuditTests(unittest.TestCase):
                         [dict(conflict, extra=True)], [{"code": "ambiguous_issuer"}]):
             with self.assertRaises(ValueError):
                 self.review(claim=self.good, semantic_conflicts=invalid)
+
+    def test_external_conflicts_use_only_visible_target_groups(self):
+        from finrsi.audit_gate import detect_context_conflicts
+        task = dict(self.forecast, claim=self.good, context_conflicts=[],
+                    uncertainty_notes=["unverified_event_stage"], semantic_flags=["hedge"])
+        other = dict(self.rows[0], id="other", basis="annual", published_at=task["as_of"])
+        clean = self.rows + [dict(other, id="peer", symbol="B"),
+                             dict(other, id="diff", period_end="2024-09-30"),
+                             dict(other, id="future", observed_at=self.rows[1]["observed_at"])]
+        self.assertEqual(detect_context_conflicts(clean, task), [])
+        self.assertTrue(audit(clean, task, self.outcome, self.now)["evidence_ok"])
+        rows = clean + [other]
+        self.assertEqual(detect_context_conflicts(rows, task, 1), [])
+        self.assertEqual(detect_context_conflicts(rows, task)[0]["code"], "conflicting_basis")
+        self.assertEqual(audit(rows, task, self.outcome, self.now)["gate_status"], "semantic_hold")
+
+    def test_external_hold_and_deterministic_priority(self):
+        conflict = dict(code="ambiguous_issuer", reason="Multiple issuers")
+        row = self.review(claim=self.good, context_conflicts=[conflict])
+        self.assertEqual(row["context_conflicts"], [conflict])
+        self.assertFalse(row["allow_positive_memory"])
+        self.assertEqual(self.review(context_conflicts=["ambiguous_issuer"])["gate_status"],
+                         "deterministic_reject")
+        with self.assertRaises(ValueError):
+            self.review(claim=self.good, context_conflicts=[{}])

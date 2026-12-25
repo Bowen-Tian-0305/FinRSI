@@ -1,4 +1,4 @@
-# FinRSI · v0.3.0
+# FinRSI · v0.4.0
 
 **当股票智能体猜对了，却学错了。** 这套离线实验把时点可见性、证据质量和方向命中分开检验。首例中，预测对象是 A，模型却引用同业 B 的利润增速。结算后方向碰巧正确。把这次命中当成选源经验，会怎样改变下一次引用？
 
@@ -17,7 +17,7 @@ PYTHONPATH=src python3 -m finrsi.cli attack-suite
 PYTHONPATH=src python3 -m finrsi.cli ledger-demo
 PYTHONPATH=src python3 -m finrsi.cli export-web
 PYTHONPATH=src python3 -m finrsi.cli portfolio-demo
-PYTHONPATH=src python3 -m finrsi.cli export-rsi-bundle --out ops/runs/finrsi_bundle_v03
+PYTHONPATH=src python3 -m finrsi.cli export-rsi-bundle --out ops/runs/finrsi_bundle_v04
 python3 scripts/privacy_scan.py
 ```
 
@@ -29,7 +29,35 @@ Omit `--trace` for compact results. Open `docs/index.html` directly after export
 PYTHONPATH=src python3 -m finrsi.cli demo --snapshots ops/runs/demo_versions
 ```
 
-## v0.3.0 离线验收
+## v0.4.0 预测与审计分工
+
+`schema_mode="v3_decoupled"` 将预测输出限定为 `direction`、`prob_up`、`rank_score`、`claims`、`counter_evidence`、`falsification_condition`、`uncertainty_notes`。额外字段会导致解析失败。一般风险备注只供校准。逐条核对引用时，确定性错误优先拒绝。其余样本仅在目标主体的同一指标、同一报告期出现多个可见口径，或可信上游提供 `context_conflicts` 时待审。外部标注可用代码列表或含 `code` 的对象列表，后者可附 `citation` 和 `reason`，均不进入模型提示。旧版协议继续可用。
+
+### 私有三模型配对
+
+以下命令只做离线预检，依赖 PyArrow、私有历史归档和 FactorLab 快照。可通过 `FACTORLAB_DIR` 指定根目录。公开合成示例不需要这些依赖。
+
+```sh
+python3 scripts/private_run_multimodel.py 20261223T081245-6be9b58fc0 --dry-run \
+  --expect-sha256 a19199b6010c35e1848e721583d229fd8831c4e87150fbd29efd8776c5c74f78
+python3 scripts/private_run_forward_v0.py freeze --dry-run
+python3 scripts/private_run_forward_v0.py commit --dry-run
+```
+
+[多模型脚本](scripts/private_run_multimodel.py)核验归档、16 个历史任务、76 条脱敏新闻及 25 次原请求。预检输出共同消息与各模型的请求摘要。默认依次评测 `Qwen/Qwen3-14B`、`Qwen/Qwen2.5-14B-Instruct`、`Qwen/Qwen2.5-32B-Instruct`，可用 `--models` 后接空格分隔的子集。每个模型独立完成 8 次学习预测、一次 Critic 提案和 8 对验证。证据通过数与方向命中数都不能下降，侥幸命中数不能上升，且前两项至少一项改善才接纳。提案无效时只补完父策略评估，标为未完成。传输中断按失败回滚，不自动重试。
+
+真实调用需显式将 `--dry-run` 改为 `--live`，保留上述指纹，并在宿主配置 SiliconFlow 凭据。默认 `--timeout 60`，`--budget-cap 10`。独立预算文件 `local_private/t08_multimodel/budget.log` 跨模型、跨运行锁定累计上限 10 元。沿用每百万输入和输出 token 分别 30 元和 60 元的保守计费上界，实跑前须核对费率。每次预占 0.36864 元，有效回执按用量修正，未知用量保留预占。预算不足会提前终止。每次运行在该目录下新建子目录，详细轨迹仅供私有复核。`summary_multimodel_sanitized.json` 按模型与窗口汇总 Audit-Gated RSI 的证据、命中、相关性、校准、耗时和成本。先看 `complete`，再比较指标。本脚本未另跑 Naive 组。
+
+### 冻结 V0 前瞻
+
+[前瞻脚本](scripts/private_run_forward_v0.py)默认只预览。写入操作逐个加 `--live`，只有预测承诺会请求模型。私有目录为 `local_private/forward_v0/`，预算与三模型实验分开。预检中的 `blockers` 列出尚未具备的实跑条件。
+
+1. `freeze` 固定模型、协议摘要、空技能集和真实冻结时间，首次写入 `policy_v0.json` 后禁止改绑。默认使用 Qwen3-14B，首次冻结可用 `--model` 指定其他候选。预览不会冻结。
+2. `commit --date YYYY-MM-DD --limit-symbols 2` 按采集器固定顺序取前两只，省略参数时取北京时间当天与全部 20 只。须在决策日 18:00 前冻结，在该截点至次交易日 09:30 之间承诺。通过 `--calendar-path`、`FINRSI_CALENDAR` 或私有目录的 `sessions.json` 提供可信的完整交易日升序 JSON 数组，日期格式为 `YYYY-MM-DD`。否则尝试 FactorLab 虚拟环境中的本地 AkShare 日历。缺少决策日或随后五个交易日时拒绝实跑，不按工作日推算。
+3. 输入使用截点前完成的最新 FactorLab 快照，核对文件摘要，日期级财报须在披露次日且快照已可见。仅处理当日已完成且校验通过的采集分片，新闻取发布时间与实收时间中较晚者再加 300 秒。模型只接收按标的去重的提及次数，缺少可见分片时传 `null`，18:10 的采集不能回填。账本仅含承诺白名单和链式校验字段。预测原件、审计结果和输入依据另存私有目录，解析成功的预测均承诺，避免事后挑选。
+4. `settle` 只处理已到期项，交叉核对行情交易序列，按 `P[t+5] / O[t+1] - 1` 追加结算。数据滞后或缺价时保留待结算状态。`verify` 只读验链，可加 `--expected-head` 对照外部留存链头。三个账本命令默认使用 `ledger.jsonl`，也可用 `--ledger-path` 指向同一独立脱敏账本。切换路径会切换账本，公开前仅复制已验链的 JSONL。
+
+## 合成演示与离线验收
 
 **8 项诊断**保留披露滞后、未来更名、事后修订、未来新闻、未成熟标签和跨窗重叠六项检查。新增两项均含正对照。互换 A 和 B 的主体标识后，新主体的引用应通过，原引用应被拒绝。将财报值从 5 调高 `1.01e-8` 后，旧值应被拒绝，复算值应通过。扰动 `0.99e-8` 时旧值仍在容差内。8/8 只反映这些构造样例的检查结果。
 
@@ -81,7 +109,7 @@ sessions = [
 
 ### [结构化预测](src/finrsi/llm_agent.py)
 
-`LLMAgent.forecast(task, rows)` 仅发送决策目标和可见财务字段。每条 claim 均过审计门，保留上游语义标记。到期后调用 `settle(result, outcome, now)` 复用统一结算与四象限规则。模拟传输签名为 `transport(url, payload, timeout) -> dict`，见[离线测试](tests/test_llm_agent.py)。全部 CLI 和测试都无需真实模型。
+`LLMAgent.forecast(task, rows)` 仅发送决策目标和可见财务字段。每条 claim 均过审计门，保留上游语义标记。到期后调用 `settle(result, outcome, now)` 复用统一结算与四象限规则。模拟传输签名为 `transport(url, payload, timeout) -> dict`，见[离线测试](tests/test_llm_agent.py)。公开 CLI 和测试均无需真实模型。
 
 **语义分级**先检查确定性错误，再处理语义冲突。旧 `semantic_flags` 非空仍待审。`schema_mode="v2_enum"` 要求以下两个数组，允许为空。
 
@@ -96,7 +124,7 @@ sessions = [
 
 一般市场不确定性仅供校准。冲突须绑定同次预测中某条 claim 的引用及具体原因。允许 `ambiguous_issuer`、`conflicting_basis`、`unverified_event_stage`、`unlinked_claim`。未知码保留原值，标记 `unknown_conflict_code` 并待审。模型输出缺失绑定或格式错误计解析失败。两种情况都禁止正向学习。程序检查结构，仍需人审核对模型是否将实质冲突错写为普通备注。
 
-**提示词对照**的设计和脱敏历史结果见[试点复盘](docs/prompt_comparison.md)。旧版与新版用同一组合成任务测试协议，真实配对复核尚未开展。
+**提示词对照**的设计和脱敏历史结果见[试点复盘](docs/prompt_comparison.md)。v2_enum 真实配对在第四次请求中断，v3 的真实效果仍待验证。
 
 - 默认兼容 SiliconFlow 的 OpenAI Chat Completions 端点和 `Qwen/Qwen3-30B-A3B-Instruct-2507`。仅内置网络传输从环境变量 `SILICONFLOW_API_KEY` 取凭据。单次请求不自动重试。轨迹只保留模型名、提示哈希、用量、耗时、估算金额、解析状态和错误类别。
 - 单实例共享预算，`budget_cap_rmb` 默认 0。调用者必须按模型提供经核实的输入、输出每百万 token 人民币费率上界 `input_rate` 和 `output_rate`。按输入上限和最大生成量预占，超预算拒发。提示 UTF-8 字节数加 256 模板余量超过输入上限也拒发。有效用量回执按实估算，传输失败或用量不明保留整笔预占，供应方返回超限用量即停用该实例。预算依赖费率和供应方遵循上限，跨进程、重启或多实例需另行统一记账。
@@ -130,7 +158,7 @@ The validation gate compares parent and candidate on paired cases. Joint accepta
 | [benchmark](src/finrsi/benchmark.py) | 相邻块要求前块最晚结算严格早于后块最早决策。越界输入直接报错。合成周一 18 点决策，按工作日模拟 T+5。收益标签为第 h 日收盘除以下一日开盘减一，保留十位小数。 |
 | [attacks](src/finrsi/attacks.py) | 六类时点泄露检查，加上反事实主体互换和数值扰动诊断。 |
 
-本版依赖调用方提供可信时间、稳定标识符、已核准的结构化指标、交易日历及结算日。离线验收未使用真实行情、外部模型或正式留出数据。语义裁决仍需人工复核。扫描脚本检查公开工作树中的受限文件、常见凭据和个人信息模式，规则扫描不能替代人工审阅。
+本版依赖调用方提供可信时间、稳定标识符、已核准的结构化指标、交易日历及结算日。公开合成测试不使用真实行情、外部模型或正式留出数据。私有预检读取冻结历史行情和本地快照。语义裁决仍需人工复核。扫描脚本检查公开工作树中的受限文件、常见凭据和个人信息模式，规则扫描不能替代人工审阅。
 
 ## Related Work & Positioning
 

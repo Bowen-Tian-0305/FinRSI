@@ -25,7 +25,11 @@ SYSTEM_ENUM = SYSTEM_BASE + (
     "explanation}). Allowed codes: " + ", ".join(audit_gate.CONFLICT_CODES) +
     ". Use [] when absent. Never put evidence conflicts in notes. No extra fields."
 )
-PROMPTS = {"v1_legacy": SYSTEM, "v2_enum": SYSTEM_ENUM}
+SYSTEM_DECOUPLED = SYSTEM_BASE + (
+    "uncertainty_notes (array of nonempty strings for uncertainty and limitations, "
+    "use [] when absent). No extra fields."
+)
+PROMPTS = {"v1_legacy": SYSTEM, "v2_enum": SYSTEM_ENUM, "v3_decoupled": SYSTEM_DECOUPLED}
 SEMANTIC = {"semantic_flags", "uncertainty_notes", "semantic_conflicts"}
 FIELDS = {"direction", "prob_up", "rank_score", "claims", "counter_evidence",
           "falsification_condition"}
@@ -55,8 +59,9 @@ def parse_prediction(content, schema_mode="auto"):
         raise ValueError("invalid forecast fields")
     legacy = "semantic_flags" in data
     structured = {"uncertainty_notes", "semantic_conflicts"} <= data.keys()
-    if not {"auto": legacy or structured, "v1_legacy": legacy,
-            "v2_enum": structured}.get(schema_mode, False):
+    decoupled = data.keys() == FIELDS | {"uncertainty_notes"}
+    if not {"auto": legacy or structured or decoupled, "v1_legacy": legacy,
+            "v2_enum": structured, "v3_decoupled": decoupled}.get(schema_mode, False):
         raise ValueError("missing semantic fields")
     if data["direction"] not in ("up", "down", "flat") or not 0 <= number(data["prob_up"]) <= 1:
         raise ValueError("invalid prediction")
@@ -187,7 +192,11 @@ class LLMAgent:
                 h = target["horizon_sessions"]
                 if type(h) is not int or h not in (5, 20):
                     raise ValueError("invalid horizon")
-                trusted = audit_gate.semantic_fields(task)
+                decoupled = self.schema_mode == "v3_decoupled"
+                if decoupled:
+                    external = audit_gate.external_conflicts(task.get("context_conflicts", []))
+                else:
+                    trusted = audit_gate.semantic_fields(task)
                 rows = list(rows)
                 visible = visible_history(rows, target["as_of"], buffer_seconds)
                 messages = [dict(role="system", content=PROMPTS[self.schema_mode]),
@@ -196,9 +205,12 @@ class LLMAgent:
                 if prediction is not None:
                     trace["error_type"] = "audit_error"
                     forecast = dict(target, **prediction)
-                    for key, values in trusted.items():
-                        forecast[key] = values + prediction.get(key, [])
-                    forecast["semantic_flags"] = list(dict.fromkeys(forecast["semantic_flags"]))
+                    if decoupled:
+                        forecast["context_conflicts"] = external
+                    else:
+                        for key, values in trusted.items():
+                            forecast[key] = values + prediction.get(key, [])
+                        forecast["semantic_flags"] = list(dict.fromkeys(forecast["semantic_flags"]))
                     errors = []
                     for claim in prediction["claims"]:
                         review = audit_gate.assess(rows, dict(forecast, claim=claim), buffer_seconds)

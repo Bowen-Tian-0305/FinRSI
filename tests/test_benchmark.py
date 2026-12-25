@@ -174,7 +174,7 @@ class ReleaseTests(unittest.TestCase):
     def test_frozen_bundle(self):
         import tomllib
         from finrsi import __version__
-        self.assertEqual(__version__, "0.4.0")
+        self.assertEqual(__version__, "0.5.0")
         self.assertEqual(tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"],
                          __version__)
         with TemporaryDirectory(dir=ROOT / "tests") as temp:

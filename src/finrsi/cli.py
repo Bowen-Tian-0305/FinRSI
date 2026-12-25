@@ -82,6 +82,62 @@ def ledger_demo():
                     original_preserved=ledger.read_bytes().startswith(original), tamper_detected=True)
 
 
+def skill_demo():
+    """Two independent validation scenarios for one synthetic Learn proposal."""
+    from .audit_gate import assess, settle_review
+    from .metrics import evaluate
+    from .rsi_contracts import VersionStore
+    from .skills import apply_post_skills, apply_pre_skills, propose_executable_skill
+
+    target = dict(symbol="A", as_of="2025-02-10T18:00:00+08:00", horizon_sessions=5)
+    fact = dict(metric="profit_yoy", basis="quarter", period_end="2024-12-31", value=5)
+    raw = [dict(fact, id="peer", symbol="B", pub_date="2025-02-01"),
+           dict(fact, id="old", symbol="A", pub_date="2025-02-01"),
+           dict(fact, id="new", symbol="A", pub_date="2025-02-05", value=6)]
+    filters = ("op:filter_same_issuer", "op:filter_latest_vintage")
+    views = [[r["id"] for r in apply_pre_skills(target, raw, filters[:i])] for i in range(3)]
+
+    def example(day, positive, index=2, probability=.9):
+        clock = dict(target, as_of=f"2025-02-{day}T18:00:00+08:00")
+        row = raw[index]
+        claim = dict(fact, value=row["value"], citation=row["id"], symbol=row["symbol"])
+        forecast = dict(clock, direction="up", claim=claim, prob_up=probability, rank_score=.7)
+        check = assess(raw, forecast)
+        due = f"2025-02-{day+7}T15:00:00+08:00"
+        outcome = dict(clock, open_next=10, close_h=11 if positive else 9, settled_at=due)
+        return dict(settle_review(forecast, check, outcome, due), parse_ok=True,
+                    prob_up=probability, rank_score=forecast["rank_score"])
+
+    lucky = example(10, True, 0, .99)
+    verified = [example(10, up) for up in (True, True, True, False, False)]
+    spec = propose_executable_skill([lucky, *verified], filters)
+    clean = propose_executable_skill(verified, filters)
+
+    def validate(outcomes):
+        rows = [example(18, up) for up in outcomes]
+
+        def score(policy):
+            calibrated = [apply_post_skills(dict(r, direction=r["predicted"]), policy.skills)
+                          for r in rows]
+            result = evaluate(calibrated)
+            return dict(n=len(rows), evidence=sum(r["evidence_ok"] for r in rows),
+                        hits=sum(r["direction_hit"] for r in rows), lucky=0,
+                        brier=result["brier_score"], ece=result["ece"])
+
+        review = VersionStore().review(spec.skill_id, None, score, "joint",
+                                       "2025-02-17T15:00:00+08:00", "2025-02-25T15:00:00+08:00")
+        return dict(decision=review.decision, reason=review.reason,
+                    before=review.before, after=review.after)
+
+    return dict(synthetic=True, raw_ids=views[0], same_issuer=views[1], latest_vintage=views[2],
+                raw_audit=dict(peer=lucky["evidence_errors"], old=example(10, False, 1)["evidence_errors"]),
+                calibration=dict(active_filters=filters, verified=len(verified), excluded=lucky["quadrant"],
+                                 skill_id=spec.skill_id, verified_only_skill_id=clean.skill_id,
+                                 alpha=dict(spec.params)["alpha"], sha256=spec.sha256),
+                validation=validate([True, False, True, False]),
+                mismatched_validation=validate([True] * 4))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -90,6 +146,7 @@ def main():
     demo.add_argument("--snapshots", type=Path, help="export per-group version history")
     commands.add_parser("attack-suite")
     commands.add_parser("ledger-demo")
+    commands.add_parser("skill-demo")
     web = commands.add_parser("export-web")
     web.add_argument("--output", type=Path, default=Path("docs/demo_data.js"))
     bundle = commands.add_parser("export-rsi-bundle")
@@ -103,6 +160,8 @@ def main():
     if args.command == "export-rsi-bundle":
         from .rsi_contracts import export_penguin_bundle
         print(encode(export_penguin_bundle(args.out)))
+    elif args.command == "skill-demo":
+        print(encode(skill_demo()))
     elif args.command == "ledger-demo":
         print(encode(ledger_demo()))
     elif args.command == "portfolio-demo":

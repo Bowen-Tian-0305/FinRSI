@@ -3,10 +3,11 @@ import hashlib
 import json
 from copy import deepcopy
 from dataclasses import asdict, dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Protocol, Tuple
 
-from .pit_guard import instant
+from .pit_guard import instant, number
 
 
 class MemoryStore(Protocol):
@@ -73,15 +74,26 @@ class Evaluator(Protocol):
     def __call__(self, policy: Policy) -> dict: ...
 
 
-def improves(before, after):
+def brier_gain(before, after, minimum):
+    # Compare decimal representations so 0.24 -> 0.23 clears the 0.01 boundary.
+    old, new, threshold = (Decimal(str(number(v))) for v in (before, after, minimum))
+    if threshold < 0:
+        raise ValueError("negative calibration threshold")
+    return old - new >= threshold
+
+
+def improves(before, after, *, min_brier_gain=0.01):
+    calibrated = (before.get("brier") is not None and after.get("brier") is not None
+                  and brier_gain(before["brier"], after["brier"], min_brier_gain))
     return (before["n"] == after["n"] > 0
             and after["evidence"] >= before["evidence"]
             and after["hits"] >= before["hits"]
             and after["lucky"] <= before["lucky"]
-            and (after["evidence"] > before["evidence"] or after["hits"] > before["hits"]))
+            and (after["evidence"] > before["evidence"] or after["hits"] > before["hits"]
+                 or (calibrated and after["lucky"] == before["lucky"])))
 
 
-def verdict(before, after, mode):
+def verdict(before, after, mode, *, min_brier_gain=0.01):
     if before["n"] != after["n"] or not before["n"]:
         raise ValueError("unpaired validation")
     if mode == "market":
@@ -90,12 +102,17 @@ def verdict(before, after, mode):
         return "improved" if after["evidence"] > before["evidence"] else "no_evidence_gain"
     if mode != "joint":
         raise ValueError("unknown evaluation mode")
-    if improves(before, after):
+    if improves(before, after, min_brier_gain=min_brier_gain):
         return "improved"
     for field in ("evidence", "hits"):
         if after[field] < before[field]:
             return field + "_regressed"
-    return "lucky_increased" if after["lucky"] > before["lucky"] else "no_strict_gain"
+    if after["lucky"] > before["lucky"]:
+        return "lucky_increased"
+    if (before.get("brier") is not None and after.get("brier") is not None
+            and after["lucky"] == before["lucky"] and after["brier"] > before["brier"] + 1e-12):
+        return "brier_regressed"
+    return "no_strict_gain"
 
 
 AVOIDANCE = {

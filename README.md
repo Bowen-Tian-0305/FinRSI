@@ -1,4 +1,4 @@
-# FinRSI · v0.4.0
+# FinRSI · v0.5.0
 
 **当股票智能体猜对了，却学错了。** 这套离线实验把时点可见性、证据质量和方向命中分开检验。首例中，预测对象是 A，模型却引用同业 B 的利润增速。结算后方向碰巧正确。把这次命中当成选源经验，会怎样改变下一次引用？
 
@@ -15,19 +15,60 @@ python3 -m pytest -v
 PYTHONPATH=src python3 -m finrsi.cli demo --trace
 PYTHONPATH=src python3 -m finrsi.cli attack-suite
 PYTHONPATH=src python3 -m finrsi.cli ledger-demo
+PYTHONPATH=src python3 -m finrsi.cli skill-demo
 PYTHONPATH=src python3 -m finrsi.cli export-web
 PYTHONPATH=src python3 -m finrsi.cli portfolio-demo
-PYTHONPATH=src python3 -m finrsi.cli export-rsi-bundle --out ops/runs/finrsi_bundle_v04
+PYTHONPATH=src python3 -m finrsi.cli export-rsi-bundle --out ops/runs/finrsi_bundle_v05
 python3 scripts/privacy_scan.py
 ```
 
-Omit `--trace` for compact results. Open `docs/index.html` directly after export. Keep `demo_data.js` alongside it. The web payload wraps the exact trace JSON and requires no server.
+Omit `--trace` for compact results. Open `docs/index.html` directly. It embeds the synthetic trace and works offline on its own. `export-web` writes a separate copy to `docs/demo_data.js`.
 
 可选安装用 `python3 -m pip install -e .`，随后可直接执行 `finrsi demo`。安装所需构建工具不计入上述离线复现。向新目录导出每轮的候选、实际生效版本及拒绝记录可用以下命令。
 
 ```sh
 PYTHONPATH=src python3 -m finrsi.cli demo --snapshots ops/runs/demo_versions
 ```
+
+## v0.5.0 可执行结构化技能算子
+
+[R08 三模型配对复盘](docs/prompt_comparison.md)中，`v3_decoupled` 的 75/75 次调用解析成功，71/72 份预测通过证据审计。加入自由文本 Critic 规则后，两款模型的验证命中数下降，另一款的 RankIC 从 +0.731 降至 −0.528。三条规则均回滚。每个验证窗只有 8 题，结果只用于诊断，无法证明样本外收益。
+
+[Executable Structured Skill Operators](src/finrsi/skills.py) 把五种操作编码为可校验、可哈希的策略字符串。用 `skill-demo` 可以离线核对两次原始引用审计、一次校准接纳和一次回滚。
+
+- `op:filter_same_issuer`、`op:filter_latest_vintage` 只筛选进入提示的事实。审计始终读取完整可见原件，保留同行干扰项和历史修订。
+- `op:align_direction_prob` 将相互矛盾的方向与概率调至中性。`op:shrink_confidence:alpha=0.5` 把概率向 0.5 收缩一半，`op:cap_confidence:max_dev=0.2` 将概率限制在 [0.3, 0.7]。这些操作只改 `prob_up`，复用原预测并重新审计，无需额外模型调用。
+- 每轮先处理主体错配和过期引用。只有当轮学习窗中解析成功、审计通过的已结算预测能参与校准，至少四条才能拟合收缩或限幅参数。两种算子各最多接纳一次。
+- 联合验证门先禁止证据通过数或命中数下降、侥幸命中数上升。前两项任一增加即可接纳。三项持平且双方都有 Brier 时，降低至少 0.01 才接纳，恶化超过 1e-12 以 `brier_regressed` 回滚，其余记为 `no_strict_gain`。缺少 Brier 时沿用原有计数规则。
+
+### R09 · 4 个匿名行业 × 3 轮配对消融与 HeldOut 评估
+
+四组使用相同的 56 个任务和 `Qwen/Qwen3-14B`（`v3_decoupled`）。下表仅列留出集结果，两项指标均越低越好。
+
+| 实验组 | HeldOut Brier | HeldOut ECE |
+| --- | ---: | ---: |
+| Static | 0.4031 | 0.5250 |
+| Naive Prompt | 0.4031 | 0.5250 |
+| Audit-Gated Prompt | 0.4106 | 0.5375 |
+| Audit-Gated Executable Skill RSI | 0.2713 | 0.4125 |
+
+**HeldOut 仅含 8 个任务（n=8），样本过小，无法据此推断样本外超额收益。**
+
+### 配对消融运行说明
+
+[私有脚本](scripts/private_run_exec_rsi.py)默认预检。以下命令只读本地 FactorLab 面板，需 PyArrow，可通过 `--factorlab-dir` 或 `FACTORLAB_DIR` 指定根目录。预检不访问数据库、不请求模型、不创建运行目录。
+
+```sh
+python3 scripts/private_run_exec_rsi.py --dry-run --no-db
+```
+
+在 2026-04-01 至 2026-11-19 的交易日历内固定选取 14 个互不重叠的决策日，每日从四个匿名行业各选一个目标，共 56 题。每题附一个同行干扰事实。每两日为一块，依次完成三对 Learn / Val，最后单独评估 HeldOut。每块报告进入该块时生效的策略，验证候选成绩另列在 `rounds`。
+
+默认模型为 `Qwen/Qwen3-14B`，`--model` 可选 R08 三款模型之一。默认运行全部四组，`--arms` 可指定子集。静态组 `static` 固定 V0，`naive_prompt` 使用全部方向反馈且只看验证命中数，`gated_prompt` 使用受审计约束的文本提案，`gated_exec` 在本地提出算子。后两组采用联合验证门。相同模型和提示摘要共享一次响应。
+
+只有显式 `--live` 才会使用宿主的 SiliconFlow 凭据并产生费用。实跑默认只读本机新闻库，按实收时间加 300 秒、回看 7 天，每题最多取 3 条脱敏摘要。加 `--no-db` 可使用空新闻。指定 `--reuse-v0 <run_dir>` 时沿用已归档的新闻，仅接受专属目录内完成静态组的运行，复核模型、计划摘要、任务、新闻及 V0 预测，拒绝不匹配的归档。
+
+默认 `--timeout 60`、`--budget-cap 16`，专属目录 `local_private/t09_exec_rsi/` 下的 `budget.log` 跨运行加锁，累计硬上限 ¥20。每次按输入 10,240、输出 1,024 token 和每百万 token ¥30/¥60 预占 ¥0.36864，未知用量保留预占。实跑前须核实费率，预算不足可能提前结束。运行子目录保存 `plan.json`、冻结输入和各组私有轨迹。先查 `summary_exec_rsi_sanitized.json` 的 `complete`，再比较汇总指标。文本规则仅以摘要标识，留出集仅报告汇总。
 
 ## v0.4.0 预测与审计分工
 
@@ -124,7 +165,7 @@ sessions = [
 
 一般市场不确定性仅供校准。冲突须绑定同次预测中某条 claim 的引用及具体原因。允许 `ambiguous_issuer`、`conflicting_basis`、`unverified_event_stage`、`unlinked_claim`。未知码保留原值，标记 `unknown_conflict_code` 并待审。模型输出缺失绑定或格式错误计解析失败。两种情况都禁止正向学习。程序检查结构，仍需人审核对模型是否将实质冲突错写为普通备注。
 
-**提示词对照**的设计和脱敏历史结果见[试点复盘](docs/prompt_comparison.md)。v2_enum 真实配对在第四次请求中断，v3 的真实效果仍待验证。
+**提示词对照**的设计和脱敏历史结果见[试点复盘](docs/prompt_comparison.md)。v2_enum 真实配对在第四次请求中断，R08 和 R09 记录了 v3 的配对结果。
 
 - 默认兼容 SiliconFlow 的 OpenAI Chat Completions 端点和 `Qwen/Qwen3-30B-A3B-Instruct-2507`。仅内置网络传输从环境变量 `SILICONFLOW_API_KEY` 取凭据。单次请求不自动重试。轨迹只保留模型名、提示哈希、用量、耗时、估算金额、解析状态和错误类别。
 - 单实例共享预算，`budget_cap_rmb` 默认 0。调用者必须按模型提供经核实的输入、输出每百万 token 人民币费率上界 `input_rate` 和 `output_rate`。按输入上限和最大生成量预占，超预算拒发。提示 UTF-8 字节数加 256 模板余量超过输入上限也拒发。有效用量回执按实估算，传输失败或用量不明保留整笔预占，供应方返回超限用量即停用该实例。预算依赖费率和供应方遵循上限，跨进程、重启或多实例需另行统一记账。

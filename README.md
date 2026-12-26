@@ -4,7 +4,7 @@
 
 **Audit-gated recursive self-improvement for financial agents.** A deterministic, synthetic benchmark replays the same visible facts for four policies. A correct direction cannot validate a wrong citation. The examples exercise policy updates and rollback, with no claim of market performance.
 
-[双击离线预览](docs/index.html) · [单例输入](examples/lucky_hit.json) · [离线复算](examples/README.md) · [T01 验收回执](ops/runs/T01_report.json)
+[双击离线预览](docs/index.html) · [魔搭创空间](https://modelscope.cn/studios/Miumiu35/FinRSI) · [在线交互演示](https://bowen-tian-0305.github.io/FinRSI/) · [单例输入](examples/lucky_hit.json) · [离线复算](examples/README.md) · [T01 验收回执](ops/runs/T01_report.json)
 
 ## 10 秒复现 / Quick start
 

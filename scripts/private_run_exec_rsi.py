@@ -207,12 +207,18 @@ def verify_news(tasks, mode, news):
 
 
 @contextmanager
-def shared_budget(cap):
+def shared_budget(cap, *, model=None):
     """Reserve before sending. A crash or unknown usage keeps the full reservation."""
     import fcntl
 
     require(0 < pit.number(cap) <= HARD_CAP, "invalid budget")
-    path = p.private_dir(NAMESPACE) / "budget.log"
+    filename = "budget.log"
+    if model is not None and model != MODELS[0]:
+        require(model in MODELS, "invalid model")
+        slug = model.replace("/", "_")
+        require(re.fullmatch(r"[A-Za-z0-9._-]+", slug), "invalid model slug")
+        filename = f"budget_{slug}.log"
+    path = p.private_dir(NAMESPACE) / filename
     fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "a+", encoding="ascii") as ledger:
         require(os.fstat(fd).st_nlink == 1, "unsafe journal")
@@ -619,7 +625,7 @@ def main(argv=None):
               flush=True)
         if not args.live:
             return 0
-        with shared_budget(args.budget_cap) as (cap, checkpoint):
+        with shared_budget(args.budget_cap, model=args.model) as (cap, checkpoint):
             folder = p.private_dir(NAMESPACE) / (p.now().strftime("%Y%m%dT%H%M%S-") + uuid.uuid4().hex[:10])
             folder.mkdir(mode=0o700)
             result = run_experiment(tasks, bars, frozen, plan, args.arms, folder, cap,

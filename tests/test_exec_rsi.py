@@ -327,6 +327,22 @@ def test_frozen_reuse_verifies_inputs_and_predictions(panel, tmp_path):
         ex.reuse_path(ex.PRIVATE/"alias")
 
 
+def test_budget_journals_are_isolated_by_model():
+    with ex.shared_budget(5, model=ex.MODELS[0]) as (_, checkpoint):
+        checkpoint(Decimal("2"))
+        with ex.shared_budget(5, model=ex.MODELS[2]) as (_, other_checkpoint):
+            other_checkpoint(Decimal("3"))
+    assert (ex.PRIVATE / "budget.log").read_text() == "2000000\n"
+    assert (ex.PRIVATE / "budget_Qwen_Qwen2.5-32B-Instruct.log").read_text() == "3000000\n"
+    with ex.shared_budget(20) as (cap, _):
+        assert cap == 18
+    with ex.shared_budget(20, model=ex.MODELS[2]) as (cap, _):
+        assert cap == 17
+    with pytest.raises(ValueError, match="invalid model"):
+        with ex.shared_budget(5, model="Qwen/unknown"):
+            pytest.fail("unknown model accepted")
+
+
 def test_private_budget_and_no_retry_on_timeout(panel, tmp_path):
     with ex.shared_budget(16) as (cap, checkpoint):
         assert cap == 16

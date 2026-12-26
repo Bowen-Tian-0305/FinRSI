@@ -1,4 +1,4 @@
-# FinRSI · v0.5.0
+# FinRSI · v0.6.0
 
 **当股票智能体猜对了，却学错了。** 这套离线实验把时点可见性、证据质量和方向命中分开检验。首例中，预测对象是 A，模型却引用同业 B 的利润增速。结算后方向碰巧正确。把这次命中当成选源经验，会怎样改变下一次引用？
 
@@ -18,7 +18,7 @@ PYTHONPATH=src python3 -m finrsi.cli ledger-demo
 PYTHONPATH=src python3 -m finrsi.cli skill-demo
 PYTHONPATH=src python3 -m finrsi.cli export-web
 PYTHONPATH=src python3 -m finrsi.cli portfolio-demo
-PYTHONPATH=src python3 -m finrsi.cli export-rsi-bundle --out ops/runs/finrsi_bundle_v05
+PYTHONPATH=src python3 -m finrsi.cli export-rsi-bundle --out ops/runs/finrsi_bundle_v06
 python3 scripts/privacy_scan.py
 ```
 
@@ -30,7 +30,7 @@ Omit `--trace` for compact results. Open `docs/index.html` directly. It embeds t
 PYTHONPATH=src python3 -m finrsi.cli demo --snapshots ops/runs/demo_versions
 ```
 
-## v0.5.0 可执行结构化技能算子
+## v0.6.0 可执行结构化技能算子与跨模型复核
 
 [R08 三模型配对复盘](docs/prompt_comparison.md)中，`v3_decoupled` 的 75/75 次调用解析成功，71/72 份预测通过证据审计。加入自由文本 Critic 规则后，两款模型的验证命中数下降，另一款的 RankIC 从 +0.731 降至 −0.528。三条规则均回滚。每个验证窗只有 8 题，结果只用于诊断，无法证明样本外收益。
 
@@ -41,18 +41,28 @@ PYTHONPATH=src python3 -m finrsi.cli demo --snapshots ops/runs/demo_versions
 - 每轮先处理主体错配和过期引用。只有当轮学习窗中解析成功、审计通过的已结算预测能参与校准，至少四条才能拟合收缩或限幅参数。两种算子各最多接纳一次。
 - 联合验证门先禁止证据通过数或命中数下降、侥幸命中数上升。前两项任一增加即可接纳。三项持平且双方都有 Brier 时，降低至少 0.01 才接纳，恶化超过 1e-12 以 `brier_regressed` 回滚，其余记为 `no_strict_gain`。缺少 Brier 时沿用原有计数规则。
 
-### R09 · 4 个匿名行业 × 3 轮配对消融与 HeldOut 评估
+### R11 · 跨模型复核 · 4 个匿名行业 × 3 轮滚动验证 + HeldOut
 
-四组使用相同的 56 个任务和 `Qwen/Qwen3-14B`（`v3_decoupled`）。下表仅列留出集结果，两项指标均越低越好。
+两款模型按 `v3_decoupled` 协议运行四组实验，使用完全相同的 56 个冻结任务（4 个行业 × 14 个决策日）和同一份只读新闻归档。任务与新闻的校验值分别一致。Qwen3-14B 的四组结果沿用 R09。
 
-| 实验组 | HeldOut Brier | HeldOut ECE |
-| --- | ---: | ---: |
-| Static | 0.4031 | 0.5250 |
-| Naive Prompt | 0.4031 | 0.5250 |
-| Audit-Gated Prompt | 0.4106 | 0.5375 |
-| Audit-Gated Executable Skill RSI | 0.2713 | 0.4125 |
+与各自的 Static 相比，可执行技能组在两款模型上的 HeldOut Brier 和 ECE 均下降，证据通过数（EvOK）、方向命中数（Hits）和 RankIC 均未变。
 
-**HeldOut 仅含 8 个任务（n=8），样本过小，无法据此推断样本外超额收益。**
+滚动验证按 `Val_1 → Val_2 → Val_3` 排列。接纳当轮的验证数据也用于选择策略。Brier 和 ECE 越低越好。
+
+| 模型 | 实验组 | 接纳/评审 | 滚动 Brier | 滚动 ECE | HeldOut Brier | HeldOut ECE | HeldOut EvOK | HeldOut Hits | HeldOut RankIC |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `Qwen/Qwen3-14B` | Static | 0/0 | 0.1359 → 0.3900 → 0.3431 | 0.2438 → 0.4750 → 0.4250 | 0.4031 | 0.5250 | 8/8 | 4/8 | -0.193 |
+| `Qwen/Qwen3-14B` | Naive Prompt | 0/3 | 0.1359 → 0.3900 → 0.3431 | 0.2438 → 0.4750 → 0.4250 | 0.4031 | 0.5250 | 8/8 | 4/8 | -0.193 |
+| `Qwen/Qwen3-14B` | Audit-Gated Prompt | 1/3 | 0.1359 → 0.3900 → 0.3675 | 0.2438 → 0.4750 → 0.5000 | 0.4106 | 0.5375 | 8/8 | 4/8 | -0.368 |
+| `Qwen/Qwen3-14B` | Audit-Gated Executable Skill | 1/3 | 0.1359 → 0.3900 → 0.2605 | 0.2438 → 0.4750 → 0.0563 | 0.2713 | 0.4125 | 8/8 | 4/8 | -0.193 |
+| `Qwen/Qwen2.5-32B-Instruct` | Static | 0/0 | 0.2588 → 0.3150 → 0.2737 | 0.2125 → 0.3750 → 0.1875 | 0.2475 | 0.4500 | 8/8 | 5/8 | -0.647 |
+| `Qwen/Qwen2.5-32B-Instruct` | Naive Prompt | 0/3 | 0.2588 → 0.3150 → 0.2737 | 0.2125 → 0.3750 → 0.1875 | 0.2475 | 0.4500 | 8/8 | 5/8 | -0.647 |
+| `Qwen/Qwen2.5-32B-Instruct` | Audit-Gated Prompt | 0/3 | 0.2588 → 0.3150 → 0.2737 | 0.2125 → 0.3750 → 0.1875 | 0.2475 | 0.4500 | 8/8 | 5/8 | -0.647 |
+| `Qwen/Qwen2.5-32B-Instruct` | Audit-Gated Executable Skill | 1/3 | 0.2388 → 0.2541 → 0.2491 | 0.1219 → 0.0625 → 0.0469 | 0.2405 | 0.3750 | 8/8 | 5/8 | -0.647 |
+
+两款模型各接纳一次概率收缩算子  `op:shrink_confidence:alpha=0.25`。Qwen3-14B 到第 3 轮才接纳该算子。Qwen2.5-32B-Instruct 在第 1 轮就接纳了它，随后两轮的 Brier 和 ECE 均低于同期 Static。两个文本组的 12 条提案中，只有 Qwen3-14B 在第 2 轮接纳了 1 条，留出集上的 Brier 和 ECE 随后均高于 Static。
+
+**两款模型共用同一批 HeldOut 任务，每款仅 n=8（4 个行业 × 2 个决策日）。样本过小，无法据此认定差异具有统计显著性或推断样本外交易超额收益（alpha）。**
 
 ### 配对消融运行说明
 
@@ -62,13 +72,15 @@ PYTHONPATH=src python3 -m finrsi.cli demo --snapshots ops/runs/demo_versions
 python3 scripts/private_run_exec_rsi.py --dry-run --no-db
 ```
 
-在 2026-04-01 至 2026-11-19 的交易日历内固定选取 14 个互不重叠的决策日，每日从四个匿名行业各选一个目标，共 56 题。每题附一个同行干扰事实。每两日为一块，依次完成三对 Learn / Val，最后单独评估 HeldOut。每块报告进入该块时生效的策略，验证候选成绩另列在 `rounds`。
+在 2026-04-01 至 2026-11-19 的交易日历内固定选取 14 个互不重叠的决策日，每日从四个匿名行业各选一个目标，共 56 题。每题附一个同行干扰事实。每两日为一块，依次完成三对 Learn / Val，最后单独评估 HeldOut。脚本的 `blocks` 记录进入各块时的策略成绩，`rounds` 另列候选成绩。上表按 R11 展示滚动验证结果，接纳当轮列出获选策略的成绩。
 
 默认模型为 `Qwen/Qwen3-14B`，`--model` 可选 R08 三款模型之一。默认运行全部四组，`--arms` 可指定子集。静态组 `static` 固定 V0，`naive_prompt` 使用全部方向反馈且只看验证命中数，`gated_prompt` 使用受审计约束的文本提案，`gated_exec` 在本地提出算子。后两组采用联合验证门。相同模型和提示摘要共享一次响应。
 
 只有显式 `--live` 才会使用宿主的 SiliconFlow 凭据并产生费用。实跑默认只读本机新闻库，按实收时间加 300 秒、回看 7 天，每题最多取 3 条脱敏摘要。加 `--no-db` 可使用空新闻。指定 `--reuse-v0 <run_dir>` 时沿用已归档的新闻，仅接受专属目录内完成静态组的运行，复核模型、计划摘要、任务、新闻及 V0 预测，拒绝不匹配的归档。
 
-默认 `--timeout 60`、`--budget-cap 16`，专属目录 `local_private/t09_exec_rsi/` 下的 `budget.log` 跨运行加锁，累计硬上限 ¥20。每次按输入 10,240、输出 1,024 token 和每百万 token ¥30/¥60 预占 ¥0.36864，未知用量保留预占。实跑前须核实费率，预算不足可能提前结束。运行子目录保存 `plan.json`、冻结输入和各组私有轨迹。先查 `summary_exec_rsi_sanitized.json` 的 `complete`，再比较汇总指标。文本规则仅以摘要标识，留出集仅报告汇总。
+**预算账本按模型隔离。** 在 `local_private/t09_exec_rsi/` 下，默认模型 `Qwen/Qwen3-14B` 沿用 `budget.log`，其他模型使用 `budget_<slug>.log`（将模型名中的 `/` 换成 `_`），例如 `budget_Qwen_Qwen2.5-32B-Instruct.log`。同一模型跨运行加锁累计，每个模型的硬上限为 ¥20，各模型互不占用额度。
+
+默认 `--timeout 60`、单次运行 `--budget-cap 16`。每次按输入 10,240、输出 1,024 token 和每百万 token ¥30/¥60 预占 ¥0.36864，未知用量保留预占。实跑前须核实费率，预算不足可能提前结束。运行子目录保存 `plan.json`、冻结输入和各组私有轨迹。先查 `summary_exec_rsi_sanitized.json` 的 `complete`，再比较汇总指标。文本规则仅以摘要标识，留出集仅报告汇总。
 
 ## v0.4.0 预测与审计分工
 
